@@ -7,6 +7,7 @@ import { moveClip, type Direction } from './clips/navigation';
 import { useClips } from './clips/useClips';
 import type { Clip } from './clips/types';
 import { playAutomatically } from './player/autoplay';
+import { YouTubePlayer } from './player/YouTubePlayer';
 
 import { channels, wrapChannel } from './player/channels';
 
@@ -228,11 +229,13 @@ function App() {
   }, [open, mode, selected]);
 
   useEffect(() => { setDescriptionExpanded(false); }, [selected, programme?.start, mode, open]);
+  const youtube = playingClip?.format === 'youtube';
+  const clipEnded = () => { setOpen(true); setMode('clips'); setTabFocus(false); };
   return (
     <main>
-      <Player key={playingClip ? 'clip-' + playSequence : 'live'} url={playingClip?.url ?? channels[active].url} format={playingClip?.format ?? 'hls'} retrySignal={retrySignal}
-        onEnded={playingClip ? () => { setOpen(true); setMode('clips'); setTabFocus(false); } : undefined} />
-      <div className="station">{playingClip ? playingClip.source + ' · ' + playingClip.title : 'LIVE · ' + channels[active].name}</div>
+      {youtube && playingClip ? <YouTubePlayer key={'youtube-'+playSequence} videoId={playingClip.videoId ?? ''} title={playingClip.title} menuOpen={open} onEnded={clipEnded} /> : <Player key={playingClip ? 'clip-' + playSequence : 'live'} url={playingClip?.url ?? channels[active].url} format={playingClip?.format === 'mp4' ? 'mp4' : 'hls'} retrySignal={retrySignal}
+        onEnded={playingClip ? clipEnded : undefined} />}
+      {!youtube && <div className="station">{playingClip ? playingClip.source + ' · ' + playingClip.title : 'LIVE · ' + channels[active].name}</div>}
       {open && <>
         <div className="overlay-backdrop" onClick={closeMenu} aria-hidden="true"/>
         <section className={'overlay ' + (mode === 'clips' ? 'clips-overlay' : '')}>

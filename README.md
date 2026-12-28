@@ -99,7 +99,7 @@ On 28 December 2026 a real FreeEPG Germany feed (53 MiB of XML) was downloaded a
 
 - **Sender** is the default mode. Down selects the next channel and Up the previous channel, without changing the playing channel; Left focuses the mode tabs; Enter tunes to the selected live channel. The fixed-height overlay shows the current and next programme side by side. Long descriptions can be expanded with Mehr anzeigen or I/Info, replacing the cards and tune button until collapsed.
 - **Switch modes:** press **1** (Sender) or **2** (Clips) at any time, including while the menu is closed. Alternatively, open the menu, press Left in Sender to focus the tabs, then Right for Clips (Left for Sender). Enter or Down enters the selected mode. A keyboard's Tab key also toggles tab focus.
-- **Clips:** navigate the three-column grid with the four arrows. Up from the top row returns to the tabs. Enter starts the selected MP4/HLS clip.
+- **Clips:** navigate the three-column grid with the four arrows. Up from the top row returns to the tabs. Enter starts the selected MP4/HLS clip or opens the official embedded YouTube player.
 - **Escape / Back, the close button, or clicking outside:** close the overlay. During clip playback, Back opens the clips menu again; the current media stays in the background until another item is selected. On clip completion the clip menu opens; no unrelated autoplay.
 - On-screen controls and tiles also support a mouse.
 - Playback starts automatically. If the browser restricts sound autoplay, playback starts muted and the next remote or pointer input enables sound. For a managed Chromium kiosk whose operator wants sound from startup, configure the launcher with `--autoplay-policy=no-user-gesture-required`. A normal webpage cannot override browser autoplay settings.
@@ -109,7 +109,7 @@ On 28 December 2026 a real FreeEPG Germany feed (53 MiB of XML) was downloaded a
 ```text
 Google News RSS + Tagesschau RSS -> news providers -> event clustering
                                                         |
-MediathekViewWeb + Tagesschau API -> clip providers -> matching + ranking
+MediathekViewWeb + Tagesschau API + YouTube Atom -> clip providers -> matching + ranking
                                                         |
                                           GET /api/clips -> TV grid
 ```
@@ -118,10 +118,13 @@ MediathekViewWeb + Tagesschau API -> clip providers -> matching + ranking
 - `backend/src/clips/providers/mediathek.mjs`: latest short entries across indexed broadcasters, using [MediathekViewWeb](https://mediathekviewweb.de/) POST /api/query ([API reference](https://gist.github.com/bagbag/a2888478d27de0e989cf777f81fb33de)).
 - `backend/src/clips/providers/tagesschau.mjs`: embedded videos from the [Tagesschau homepage API](https://www.tagesschau.de/api2u/homepage), including thumbnails when supplied.
 - `events.mjs`: token-based headline clustering across distinct publishers (approximate publisher identity), weighted by recency and source count.
+- `backend/src/clips/providers/youtube.mjs`: 18 verified canonical channel IDs, official [Atom feeds](https://www.youtube.com/feeds/videos.xml?channel_id=UC-1QyV5znTbu0PyUpmdQe2w), no API key. Editorial uploads from the last 30 days are mixed with news (one newest upload per channel first, maximum two per channel). No event match or duration limit required; Atom does not supply duration, so it remains unknown. Each channel has its own cache and status.
 - `ranking.mjs`: lexical matching of clip titles/descriptions with clustered events, relevance and freshness scoring, one clip per event before secondary clips; maximum two per detected event. Unmatched clips are shown afterwards and not incorrectly labelled as news.
-- `service.mjs`: refresh on server startup and every five minutes; concurrent requests share a refresh. Providers have timeouts and fail independently. Only clips of 10–600 seconds from the last 48 hours qualify. The latest successful metadata from each provider are kept in SQLite (`/data/clips.sqlite` in Docker, `.aevio/clips.sqlite` for root local development, ignored by Git) as a bounded fallback when a source fails.
-- `thumbnails.mjs`: on-demand same-origin thumbnail endpoint by clip ID. Resolves existing artwork or original broadcaster-page video/OG metadata; caches image bytes (bounded, with expiry). Uses a fixed broadcaster host allowlist and validated redirects, never arbitrary user-supplied URLs.
-- `frontend/src/clips/`: independent clip data hook, grid, navigation and types. Existing live player supports MP4 as well as native/HLS.js HLS.
+- `service.mjs`: refresh on server startup and every five minutes; concurrent requests share a refresh. Providers have timeouts and fail independently. Mediathek clips of 10–600 seconds from the last 48 hours qualify; YouTube uses the separate 30-day age limit. The latest successful metadata from each provider are kept in SQLite (`/data/clips.sqlite` in Docker, `.aevio/clips.sqlite` for root local development, ignored by Git) as a bounded fallback when a source fails.
+- `thumbnails.mjs`: on-demand same-origin thumbnail endpoint by clip ID. Resolves existing artwork or original broadcaster-page video/OG metadata; caches image bytes (bounded, with expiry). Uses a fixed broadcaster and official YouTube image host allowlist and validated redirects, never arbitrary user-supplied URLs.
+- `frontend/src/clips/`: independent clip data hook, grid, navigation and types. Existing live player supports MP4 as well as native/HLS.js HLS. YouTube uses the official IFrame Player API with the privacy-enhanced embed domain, loaded only when a YouTube video is selected; the menu pauses playback and completion returns to the Clips grid. Embedding restrictions and browser autoplay policies apply; a link to YouTube remains available. No stream extraction or rehosting.
+
+The channel IDs and Atom responses were checked against the official channel pages on 2026-12-28. Massengeschmack-TV is now Orangeflix; Markus Krall is represented by his joint channel Krall & Bubeck. No uniquely attributable channel was found for Wirtschaftliche Freiheit or Norbert Aust; neither is silently substituted. The registry is the source of truth for adding channels. Set `YOUTUBE_ENABLED=false` for local backend development or `AEVIO_YOUTUBE_ENABLED=false` in Compose to disable these feeds.
 
 The endpoint returns `{ updatedAt, clips, providers }`. Each provider reports `ok`, `stale`, or `unavailable`. The client refreshes while the clips menu is open. The timestamp is the refresh attempt time, not a claim that every source is current.
 

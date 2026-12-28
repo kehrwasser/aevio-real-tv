@@ -1,12 +1,12 @@
 import { tokens, similarity } from './events.mjs';
 
-// Only broadcaster-owned hosts/CDNs. The HTTP route accepts clip IDs, never remote URLs.
+// Only broadcaster-owned hosts/CDNs and official YouTube artwork. The HTTP route accepts clip IDs, never remote URLs.
 const domains = [
   'ardmediathek.de', 'tagesschau.de', 'ard.de', 'daserste.de', 'ard-mcdn.de',
   'zdf.de', 'zdfheute.de', 'zdf-cdn.live.cellular.de', '3sat.de', 'arte.tv',
   'phoenix.de', 'orf.at', 'srf.ch', 'srgssr.ch', 'wdr.de', 'ndr.de', 'br.de',
   'swr.de', 'mdr.de', 'rbb-online.de', 'hr.de', 'radiobremen.de', 'sr.de',
-  'dw.com', 'dw.de', 'kika.de', 'funk.net', 'rbb24.de'
+  'dw.com', 'dw.de', 'kika.de', 'funk.net', 'rbb24.de', 'i.ytimg.com'
 ];
 const IMAGE_TYPES = new Set(['image/jpeg','image/png','image/webp','image/avif','image/gif']);
 const SUCCESS_TTL = 24 * 60 * 60000;
@@ -179,6 +179,7 @@ export function createThumbnailService({fetcher=fetch,clock=Date.now,maxEntries=
       if (allowedUrl(clip.thumbnail)) {
         try { return await downloadImage(clip.thumbnail,fetcher,signal); } catch { /* try original page */ }
       }
+      if (clip.format === 'youtube') return null;
       const images=await pageImages(clip,fetcher,signal).catch(()=>[]);
       for (const image of images.slice(0,4)) {
         if (image===clip.thumbnail) continue;

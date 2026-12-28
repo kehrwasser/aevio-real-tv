@@ -8,8 +8,10 @@ export interface Clip {
   pageUrl: string;
   thumbnail: string;
   publishedAt: number;
-  duration: number;
-  format: 'mp4' | 'hls';
+  duration: number | null;
+  format: 'mp4' | 'hls' | 'youtube';
+  videoId?: string;
+  channelId?: string;
   eventId: string | null;
   eventTitle: string | null;
   score: number;

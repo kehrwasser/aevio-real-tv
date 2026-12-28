@@ -16,7 +16,8 @@ export function matchClip(clip, events) {
 }
 export function rankClips(clips, events, now = Date.now(), limit = 48) {
   const seen = new Set();
-  const candidates = [...clips].sort((a,b) => Number(Boolean(b.thumbnail))-Number(Boolean(a.thumbnail))).flatMap(clip => {
+  const editorial = clips.filter(clip=>clip.format === 'youtube');
+  const candidates = clips.filter(clip=>clip.format !== 'youtube').sort((a,b) => Number(Boolean(b.thumbnail))-Number(Boolean(a.thumbnail))).flatMap(clip => {
     const key = 'title:' + [...tokens(clip.title)].sort().join(' ');
     const asset = clip.url.replace(/\.(webs|webm|webxl|webxxl|webl)\.h264\.mp4(?:\?.*)?$/i, '.mp4');
     if (seen.has(asset) || (key !== 'title:' && seen.has(key))) return [];
@@ -35,5 +36,23 @@ export function rankClips(clips, events, now = Date.now(), limit = 48) {
     if (count === 0) primary.push(clip);
     else if (count < 2) extras.push(clip);
   }
-  return [...primary, ...extras, ...recent].slice(0,limit);
+  const news = [...primary, ...extras, ...recent];
+  // Editorial subscriptions do not need an event match. Take the newest
+  // upload per channel first, then a second, before mixing with news.
+  const channels = new Map(), videos = new Set();
+  for (const clip of editorial.sort((a,b)=>b.publishedAt-a.publishedAt || a.id.localeCompare(b.id))) {
+    if (videos.has(clip.videoId)) continue;
+    videos.add(clip.videoId);
+    const items = channels.get(clip.channelId) ?? [];
+    if (items.length < 2) items.push({...clip,eventId:null,eventTitle:null,score:Math.exp(-Math.max(0,now-clip.publishedAt)/(7*24*HOUR))});
+    channels.set(clip.channelId,items);
+  }
+  const subscriptions = [...channels.values()].map(items=>items[0])
+    .concat([...channels.values()].flatMap(items=>items.slice(1)).sort((a,b)=>b.publishedAt-a.publishedAt));
+  const result = [];
+  for (let i=0; result.length<limit && (i<news.length || i<subscriptions.length); i++) {
+    if (news[i]) result.push(news[i]);
+    if (subscriptions[i] && result.length<limit) result.push(subscriptions[i]);
+  }
+  return result;
 }

@@ -11,6 +11,23 @@ try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
   // Deterministic fixtures; no network or real media playback required.
   await page.route('https://**/*', route => route.abort());
+  // Mock only the public IFrame API contract; the external iframe itself is never contacted.
+  await page.route('https://www.youtube.com/iframe_api',route=>route.fulfill({contentType:'application/javascript',body:`
+    window.YT = {Player: class {
+      constructor(frame, {events}) {
+        this.frame=frame;this.events=events;this.state=-1;
+        window.youtubeTestPlayer=this;
+        setTimeout(()=>events.onReady({target:this}),0);
+      }
+      playVideo(){this.state=1;this.events.onStateChange({target:this,data:1});}
+      pauseVideo(){this.state=2;this.events.onStateChange({target:this,data:2});}
+      getPlayerState(){return this.state;}
+      destroy(){this.frame.remove();window.youtubeTestPlayer=null;}
+      end(){this.state=0;this.events.onStateChange({target:this,data:0});}
+    }};
+    window.onYouTubeIframeAPIReady();
+  `}));
+  await page.route('https://www.youtube-nocookie.com/embed/**',route=>route.fulfill({contentType:'text/html',body:'<p>Test embed</p>'}));
   const now=Date.now();
   await page.route('**/api/epg',route=>route.fulfill({json:{
     updatedAt:now, channels:{
@@ -30,10 +47,11 @@ try {
   }));
   await page.route('**/api/clips', route => route.fulfill({ json: {
     updatedAt: Date.now(), providers: [{ name: 'fixture', status: 'ok' }],
-    clips: Array.from({length: 8},(_,i) => ({
+    clips: [...Array.from({length: 8},(_,i) => ({
       id: String(i).padStart(24,'0'), title: 'Testclip '+i, source:'Testsender', url:'https://example.org/'+i+'.mp4',
       duration:90, format:'mp4', thumbnail:'', publishedAt:Date.now(), eventTitle:'Testthema'
-    }))
+    })),{id:'a'.repeat(24),title:'YouTube Testclip',source:'Testkanal',url:'https://www.youtube.com/watch?v=aBcDeF123_-',
+      duration:null,format:'youtube',videoId:'aBcDeF123_-',thumbnail:'',publishedAt:Date.now(),eventTitle:null}]
   }}));
   await page.goto(url);
   const key = name => page.keyboard.press(name);
@@ -94,7 +112,7 @@ try {
   await key('2');
   assert.equal(await page.locator('[aria-keyshortcuts="2"]').getAttribute('aria-selected'),'true');
   await page.locator('.clip-card').first().waitFor();
-  assert.equal(await page.locator('.clip-card').count(),8);
+  assert.equal(await page.locator('.clip-card').count(),9);
   await page.waitForFunction(()=>document.querySelector('.clip-card img')?.naturalWidth>0);
   assert.match(await page.locator('.station').innerText(), /Das Erste/);
   await key('ArrowRight'); await key('ArrowDown');
@@ -121,6 +139,27 @@ try {
   await key('2');
   await page.getByRole('button',{name:'Overlay schließen'}).click();
   assert.equal(await page.locator('.overlay').count(),0);
+  await key('2');
+  const youtubeCard=page.locator('.clip-card').filter({hasText:'YouTube Testclip'});
+  await youtubeCard.waitFor();
+  assert.equal(await youtubeCard.locator('.clip-duration').count(),0);
+  assert.match(await youtubeCard.innerText(),/YouTube.*Testkanal/);
+  await youtubeCard.click();
+  await page.waitForFunction(()=>window.youtubeTestPlayer?.state===1);
+  assert.match(await page.locator('.youtube-frame iframe').getAttribute('src'),/youtube-nocookie.com\/embed\/aBcDeF123_-/);
+  assert.equal(await page.locator('.main video').count(),0);
+  await key('Escape');
+  await page.waitForFunction(()=>window.youtubeTestPlayer?.state===2);
+  assert.equal(await page.locator('.youtube-frame').evaluate(el=>getComputedStyle(el).visibility),'hidden');
+  await key('Escape');
+  await page.waitForFunction(()=>window.youtubeTestPlayer?.state===1);
+  await page.evaluate(()=>window.youtubeTestPlayer.end());
+  await page.locator('.clip-card.selected').waitFor();
+  assert.match(await page.locator('.clip-card.selected').innerText(),/YouTube Testclip/);
+  await key('1');
+  await key('Enter');
+  assert.equal(await page.locator('.youtube-player').count(),0);
+  assert.equal(await page.locator('.main video').count(),1);
   // At narrow widths the two slots still stay side by side and the live
   // guide's height is independent of the selected programme.
   await page.setViewportSize({width:390,height:844});

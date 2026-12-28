@@ -4,11 +4,13 @@ import { tagesschauProvider } from './providers/tagesschau.mjs';
 import { clusterEvents } from './events.mjs';
 import { rankClips } from './ranking.mjs';
 import { MAX_AGE } from './model.mjs';
+import { YOUTUBE_CHANNELS, YOUTUBE_MAX_AGE, youtubeProvider } from './providers/youtube.mjs';
 
 export const REFRESH_MS = 5 * 60000;
 export function createClipsService({
   newsProviders = NEWS_FEEDS.map(feed => rssProvider(feed)),
-  clipProviders = [tagesschauProvider(), mediathekProvider()],
+  clipProviders = [tagesschauProvider(), mediathekProvider(),
+    ...(process.env.YOUTUBE_ENABLED === 'false' ? [] : YOUTUBE_CHANNELS.map(channel => youtubeProvider(channel)))],
   refreshMs = REFRESH_MS, clock = Date.now, cache = new Map()
 } = {}) {
   let snapshot, attemptedAt = -Infinity, pending;
@@ -19,7 +21,7 @@ export function createClipsService({
         cache.set(provider.name, data);
         return { name: provider.name, status: 'ok', data };
       } catch {
-        const data = (cache.get(provider.name) || []).filter(item => item.publishedAt >= now - MAX_AGE);
+        const data = (cache.get(provider.name) || []).filter(item => item.publishedAt >= now - (item.format === 'youtube' ? YOUTUBE_MAX_AGE : MAX_AGE));
         return { name: provider.name, status: data.length ? 'stale' : 'unavailable', data };
       }
     }));
