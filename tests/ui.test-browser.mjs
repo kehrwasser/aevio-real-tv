@@ -11,10 +11,13 @@ try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
   // Deterministic fixtures; no network or real media playback required.
   await page.route('https://**/*', route => route.abort());
+  await page.route('**/api/clips/thumbnail/*', route => route.fulfill({
+    contentType:'image/png',body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRokAAAAASUVORK5CYII=','base64')
+  }));
   await page.route('**/api/clips', route => route.fulfill({ json: {
     updatedAt: Date.now(), providers: [{ name: 'fixture', status: 'ok' }],
     clips: Array.from({length: 8},(_,i) => ({
-      id: String(i), title: 'Testclip '+i, source:'Testsender', url:'https://example.org/'+i+'.mp4',
+      id: String(i).padStart(24,'0'), title: 'Testclip '+i, source:'Testsender', url:'https://example.org/'+i+'.mp4',
       duration:90, format:'mp4', thumbnail:'', publishedAt:Date.now(), eventTitle:'Testthema'
     }))
   }}));
@@ -22,15 +25,20 @@ try {
   const key = name => page.keyboard.press(name);
   await page.locator('.station').waitFor();
   assert.match(await page.locator('.station').innerText(), /Das Erste/);
-  await key('ArrowUp');
+  await key('ArrowDown');
   assert.match(await page.locator('nav .selected').innerText(), /ZDF/);
+  await key('ArrowUp');
+  assert.match(await page.locator('nav .selected').innerText(), /Das Erste/);
+  await key('ArrowDown');
   assert.equal(await page.locator('.preview video').evaluate(v=>v.muted),true);
   assert.match(await page.locator('.station').innerText(), /Das Erste/);
   await key('ArrowRight');
   assert.match(await page.locator('.timeline .selected').innerText(), /Dokumentation/);
-  await key('ArrowLeft'); await key('ArrowLeft'); await key('ArrowRight'); await key('Enter');
+  await key('2');
+  assert.equal(await page.locator('[aria-keyshortcuts="2"]').getAttribute('aria-selected'),'true');
   await page.locator('.clip-card').first().waitFor();
   assert.equal(await page.locator('.clip-card').count(),8);
+  await page.waitForFunction(()=>document.querySelector('.clip-card img')?.naturalWidth>0);
   assert.match(await page.locator('.station').innerText(), /Das Erste/);
   await key('ArrowRight'); await key('ArrowDown');
   assert.match(await page.locator('.clip-card.selected').innerText(), /Testclip 4/);
@@ -41,10 +49,14 @@ try {
   await key('Escape');
   await page.locator('.clip-card.selected').waitFor();
   assert.match(await page.locator('.clip-card.selected').innerText(), /Testclip 4/);
-  await key('ArrowUp'); await key('ArrowUp'); await key('ArrowLeft'); await key('Enter');
+  await key('1');
+  assert.equal(await page.locator('[aria-keyshortcuts="1"]').getAttribute('aria-selected'),'true');
   await page.locator('nav .selected').waitFor();
-  await key('ArrowUp'); await key('Enter');
+  await key('ArrowDown'); await key('Enter');
   assert.match(await page.locator('.station').innerText(), /ZDF/);
   assert.equal(await page.locator('.overlay').count(),0);
-  console.log('PASS: live preview, EPG, remote tabs, clip grid, MP4 selection, return to live TV');
+  await key('2');
+  await page.locator('.clip-card').first().waitFor();
+  assert.equal(await page.locator('[aria-keyshortcuts="2"]').getAttribute('aria-selected'),'true');
+  console.log('PASS: corrected arrows, mode shortcuts from closed/open overlay, thumbnail loading, preview, clip selection, return to live TV');
 } finally { await browser?.close(); await server.close(); }

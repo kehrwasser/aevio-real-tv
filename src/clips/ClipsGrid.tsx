@@ -1,14 +1,15 @@
 import { useEffect, useRef } from 'react';
 import type { Clip, ClipsFeed } from './types';
 import { CLIP_COLUMNS } from './navigation';
+import { ClipThumbnail } from './ClipThumbnail';
 
 function duration(seconds: number) {
   return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
 }
-function ClipCard({ clip, active, onClick }: { clip: Clip; active: boolean; onClick: () => void }) {
+function ClipCard({ clip, active, updatedAt, onClick }: { clip: Clip; active: boolean; updatedAt: number; onClick: () => void }) {
   return <button className={'clip-card' + (active ? ' selected' : '')} onClick={onClick} data-active={active}>
     <div className="clip-image">
-      {clip.thumbnail ? <img src={clip.thumbnail} alt="" loading="lazy" onError={event => { event.currentTarget.style.display = 'none'; }} /> : null}
+      <ClipThumbnail key={clip.id + '|' + clip.thumbnail + '|' + clip.pageUrl + '|' + updatedAt} clip={clip} />
       <span className="clip-source">{clip.source}</span>
       <span className="clip-duration">{duration(Math.round(clip.duration))}</span>
     </div>
@@ -35,7 +36,7 @@ export function ClipsGrid({ feed, loading, error, index, focused, onPlay }: {
     {!clips.length && <p role="status">{loading ? 'Clips werden geladen …' : 'Keine aktuellen Clips verfügbar.'}</p>}
     <div className="clips-scroll" ref={container}>
       <div className="clips-grid" style={{ gridTemplateColumns: `repeat(${CLIP_COLUMNS}, minmax(0, 1fr))` }}>
-        {clips.map((clip,i) => <ClipCard key={clip.id} clip={clip} active={focused && i === index} onClick={() => onPlay(clip)} />)}
+        {clips.map((clip,i) => <ClipCard key={clip.id} clip={clip} active={focused && i === index} updatedAt={feed?.updatedAt ?? 0} onClick={() => onPlay(clip)} />)}
       </div>
     </div>
     {focused && clips[index]?.eventTitle && <p className="clip-event">Thema: {clips[index].eventTitle}</p>}

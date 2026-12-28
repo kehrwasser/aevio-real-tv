@@ -6,6 +6,7 @@ import { ClipsGrid } from './clips/ClipsGrid';
 import { moveClip, type Direction } from './clips/navigation';
 import { useClips } from './clips/useClips';
 import type { Clip } from './clips/types';
+import { playAutomatically } from './player/autoplay';
 
 const channels = [
   { name: 'Das Erste', url: 'https://daserste-live.ard-mcdn.de/daserste/live/hls/de/master.m3u8' },
@@ -31,26 +32,45 @@ function Player({ url, format = 'hls', preview = false, onEnded, retrySignal = 0
 }) {
   const ref = useRef<HTMLVideoElement>(null);
   const [error, setError] = useState('');
+  const [muted, setMuted] = useState(preview);
+  const retry = useRef<() => void>(() => {});
 
   useEffect(() => {
     const video = ref.current!;
     let hls: Hls | undefined;
+    let disposed = false;
+    let attempt = 0;
     setError('');
     video.muted = preview;
-    const play = () => video.play().catch(() => {
-      if (!preview) setError('Zum Starten auf das Bild klicken.');
-    });
-    const fail = () => setError('Stream momentan nicht verfügbar.');
+    setMuted(preview);
+
+    // Try sound first (e.g. managed TV browsers); if prohibited, start muted
+    // without demanding a click. A remote-control gesture enables sound.
+    const play = async (enableSound = false) => {
+      const current = ++attempt;
+      if (enableSound && !preview) video.muted = false;
+      const result = await playAutomatically(video, () => !disposed && current === attempt);
+      if (result === 'playing') { setMuted(video.muted); setError(''); }
+      else if (result === 'failed') { setMuted(video.muted); setError('Wiedergabe momentan nicht verfügbar.'); }
+    };
+    const begin = () => { void play(); };
+    const unlock = () => { if (!preview && video.muted) void play(true); };
+    const fail = () => { if (!disposed) setError('Stream momentan nicht verfügbar.'); };
+    retry.current = () => { void play(true); };
     video.addEventListener('error', fail);
+    if (!preview) {
+      window.addEventListener('keydown', unlock, true);
+      window.addEventListener('pointerdown', unlock, true);
+    }
 
     if (format === 'mp4' || video.canPlayType('application/vnd.apple.mpegurl')) {
+      video.addEventListener('loadedmetadata', begin);
       video.src = url;
-      video.addEventListener('loadedmetadata', play);
     } else if (Hls.isSupported()) {
       hls = new Hls();
       hls.loadSource(url);
       hls.attachMedia(video);
-      hls.on(Hls.Events.MANIFEST_PARSED, play);
+      hls.on(Hls.Events.MANIFEST_PARSED, begin);
       hls.on(Hls.Events.ERROR, (_, data) => {
         if (data.fatal) fail();
       });
@@ -59,16 +79,20 @@ function Player({ url, format = 'hls', preview = false, onEnded, retrySignal = 0
     }
 
     return () => {
+      disposed = true;
       hls?.destroy();
+      retry.current = () => {};
+      window.removeEventListener('keydown', unlock, true);
+      window.removeEventListener('pointerdown', unlock, true);
       video.removeEventListener('error', fail);
-      video.removeEventListener('loadedmetadata', play);
+      video.removeEventListener('loadedmetadata', begin);
       video.pause();
       video.removeAttribute('src');
       video.load();
     };
   }, [url, format, preview]);
   useEffect(() => {
-    if (retrySignal && !preview) ref.current?.play().then(() => setError('')).catch(() => {});
+    if (retrySignal && !preview) retry.current();
   }, [retrySignal, preview]);
 
   return (
@@ -77,14 +101,15 @@ function Player({ url, format = 'hls', preview = false, onEnded, retrySignal = 0
         ref={ref}
         autoPlay
         playsInline
-        muted={preview}
+        muted={muted}
         onEnded={onEnded}
         onClick={() => {
-          if (!preview) ref.current?.play().then(() => setError('')).catch(() => {});
+          if (!preview) retry.current();
         }}
       />
+      {!preview && muted && !error && <button className="sound-hint" onClick={() => retry.current()}>Ton einschalten</button>}
       {error && (
-        <button className="error" onClick={() => ref.current?.play().then(() => setError('')).catch(() => {})}>
+        <button className="error" onClick={() => retry.current()}>
           {error}
         </button>
       )}
@@ -137,18 +162,21 @@ function App() {
   };
   const chooseMode = (next: 'live' | 'clips') => {
     setMode(next);
+    if (!open) { setSelected(active); setSlot(0); }
+    setOpen(true);
     setTabFocus(false);
   };
 
   function handleKey(key: string) {
+    if (key === '1' || key === '2') { chooseMode(key === '1' ? 'live' : 'clips'); return; }
     if (key === 'Escape' || key === 'Backspace' || key === 'GoBack' || key === 'BrowserBack') {
       if (open) { setOpen(false); setTabFocus(false); }
       else if (playingClip) openMenu();
       return;
     }
     if (!open) {
-      if (mode === 'live' && key === 'ArrowUp') move(1);
-      else if (mode === 'live' && key === 'ArrowDown') move(-1);
+      if (mode === 'live' && key === 'ArrowUp') move(-1);
+      else if (mode === 'live' && key === 'ArrowDown') move(1);
       else if (key === 'Enter' && playingClip) { setRetrySignal(value => value + 1); openMenu(); }
       else openMenu();
       return;
@@ -172,8 +200,8 @@ function App() {
       return;
     }
     switch (key) {
-      case 'ArrowUp': move(1); break;
-      case 'ArrowDown': move(-1); break;
+      case 'ArrowUp': move(-1); break;
+      case 'ArrowDown': move(1); break;
       case 'ArrowRight': setSlot(value => Math.min(value + 1, epg[selected].length - 1)); break;
       case 'ArrowLeft':
         if (slot === 0) setTabFocus(true);
@@ -184,9 +212,9 @@ function App() {
   }
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
-      if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter', 'Escape', 'Backspace', 'GoBack', 'BrowserBack', 'Tab'].includes(event.key)) return;
+      if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter', 'Escape', 'Backspace', 'GoBack', 'BrowserBack', 'Tab', '1', '2'].includes(event.key)) return;
       event.preventDefault();
-      if (event.key === 'Enter' && event.repeat) return;
+      if (['Enter', '1', '2'].includes(event.key) && event.repeat) return;
       handleKey(event.key);
     };
     window.addEventListener('keydown', key);
@@ -202,8 +230,8 @@ function App() {
       {open && (
         <section className={'overlay ' + (mode === 'clips' ? 'clips-overlay' : '')}>
           <div className="mode-tabs" role="tablist" aria-label="Ansicht">
-            <button role="tab" aria-selected={mode === 'live'} className={(mode === 'live' ? 'active-tab ' : '') + (mode === 'live' && tabFocus ? 'selected' : '')} onClick={() => chooseMode('live')}>Sender</button>
-            <button role="tab" aria-selected={mode === 'clips'} className={(mode === 'clips' ? 'active-tab ' : '') + (mode === 'clips' && tabFocus ? 'selected' : '')} onClick={() => chooseMode('clips')}>Clips</button>
+            <button role="tab" aria-keyshortcuts="1" aria-selected={mode === 'live'} className={(mode === 'live' ? 'active-tab ' : '') + (mode === 'live' && tabFocus ? 'selected' : '')} onClick={() => chooseMode('live')}><kbd>1</kbd> Sender</button>
+            <button role="tab" aria-keyshortcuts="2" aria-selected={mode === 'clips'} className={(mode === 'clips' ? 'active-tab ' : '') + (mode === 'clips' && tabFocus ? 'selected' : '')} onClick={() => chooseMode('clips')}><kbd>2</kbd> Clips</button>
           </div>
           {mode === 'clips' ? <ClipsGrid feed={feed} loading={loading} error={error} index={currentIndex} focused={!tabFocus} onPlay={playClip} /> : <>
           <nav>
