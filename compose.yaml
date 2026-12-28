@@ -51,6 +51,8 @@ services:
       HOST: 0.0.0.0
       DATABASE_PATH: /data/clips.sqlite
       LOG_LEVEL: ${AEVIO_LOG_LEVEL:-info}
+      EPG_ENABLED: ${AEVIO_EPG_ENABLED:-true}
+      EPG_XMLTV_URL: ${AEVIO_EPG_URL:-https://free-epg.de/api/epg/de.xml.gz}
     volumes:
       - aevio-data:/data
     tmpfs:

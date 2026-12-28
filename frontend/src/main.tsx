@@ -10,16 +10,8 @@ import { playAutomatically } from './player/autoplay';
 
 import { channels, wrapChannel } from './player/channels';
 
-// Illustrative programme guide only; replace with a real EPG provider.
-const epg = channels.map((channel) =>
-  Array.from({ length: 5 }, (_, i) => ({
-    title: ['Aktuelles Programm', 'Dokumentation', 'Nachrichten', 'Kulturmagazin', 'Spielfilm'][i],
-    description: `Beispiel-Programminformation für ${channel.name}. Keine echten EPG-Daten.`,
-    start: new Date(Date.now() + (i * 60 - 20) * 60000),
-    end: new Date(Date.now() + (i * 60 + 40) * 60000)
-  }))
-);
-const time = (date: Date) => date.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+import { useEpg } from './epg/useEpg';
+import { futureProgrammes, isCurrent, programmeTime, programmeProgress } from './epg/model';
 
 function Player({ url, format = 'hls', preview = false, onEnded, retrySignal = 0 }: {
   url: string; format?: 'hls' | 'mp4'; preview?: boolean; onEnded?: () => void; retrySignal?: number;
@@ -113,6 +105,7 @@ function Player({ url, format = 'hls', preview = false, onEnded, retrySignal = 0
 
 function App() {
   const channelListRef = useRef<HTMLDivElement>(null);
+  const timelineRef = useRef<HTMLDivElement>(null);
   const [active, setActive] = useState(0);
   const [selected, setSelected] = useState(0);
   const [open, setOpen] = useState(false);
@@ -125,6 +118,12 @@ function App() {
   const [retrySignal, setRetrySignal] = useState(0);
   const [playSequence, setPlaySequence] = useState(0);
   const { feed, loading, error } = useClips(open && mode === 'clips');
+  const epg = useEpg(open && mode === 'live');
+  const schedule = epg.feed?.channels[channels[selected].name];
+  const programmes = futureProgrammes(schedule?.programmes ?? [],epg.now);
+  const programmeIndex = Math.min(slot,Math.max(0,programmes.length-1));
+  const programme = programmes[programmeIndex];
+  const currentProgramme = !!programme && isCurrent(programme,epg.now);
   const clips = feed?.clips ?? [];
   const identityIndex = clips.findIndex(c => c.id === focusedClipId);
   const currentIndex = identityIndex >= 0 ? identityIndex : Math.max(0, Math.min(clipIndex, clips.length - 1));
@@ -197,10 +196,10 @@ function App() {
     switch (key) {
       case 'ArrowUp': move(-1); break;
       case 'ArrowDown': move(1); break;
-      case 'ArrowRight': setSlot(value => Math.min(value + 1, epg[selected].length - 1)); break;
+      case 'ArrowRight': setSlot(Math.min(programmeIndex + 1, Math.max(0, programmes.length - 1))); break;
       case 'ArrowLeft':
-        if (slot === 0) setTabFocus(true);
-        else setSlot(value => Math.max(0, value - 1));
+        if (programmeIndex === 0) setTabFocus(true);
+        else setSlot(programmeIndex - 1);
         break;
       case 'Enter': commit(); break;
     }
@@ -228,7 +227,17 @@ function App() {
     else if (row.bottom > bounds.bottom) list.scrollTop += row.bottom - bounds.bottom;
   }, [open, mode, selected]);
 
-  const programme = epg[selected][slot];
+  useEffect(() => {
+    if (slot !== programmeIndex) setSlot(programmeIndex);
+  }, [slot, programmeIndex]);
+  useEffect(() => {
+    const timeline = timelineRef.current;
+    const item = timeline?.querySelector<HTMLElement>('[data-programme-selected="true"]');
+    if (!timeline || !item) return;
+    const bounds = timeline.getBoundingClientRect(), row = item.getBoundingClientRect();
+    if (row.left < bounds.left) timeline.scrollLeft -= bounds.left - row.left;
+    else if (row.right > bounds.right) timeline.scrollLeft += row.right - bounds.right;
+  }, [programmeIndex, programme?.start, mode, open, selected]);
   return (
     <main>
       <Player key={playingClip ? 'clip-' + playSequence : 'live'} url={playingClip?.url ?? channels[active].url} format={playingClip?.format ?? 'hls'} retrySignal={retrySignal}
@@ -259,18 +268,26 @@ function App() {
             ))}
             </div>
           </nav>
-          <article>
-            <small>{slot === 0 ? 'JETZT' : 'DANACH'} · DEMO-EPG</small>
-            <h1>{programme.title}</h1>
-            <p className="time">{time(programme.start)} – {time(programme.end)}</p>
-            <p>{programme.description}</p>
-            <div className="timeline">
-              {epg[selected].map((entry, index) => (
-                <button key={index} className={slot === index && !tabFocus ? 'selected' : ''} onClick={() => setSlot(index)}>
-                  {time(entry.start)}<br />{entry.title}
-                </button>
-              ))}
-            </div>
+          <article className="programme-guide">
+            {programme ? <>
+              <small>{currentProgramme ? 'JETZT' : 'DANACH'}{schedule?.status === 'stale' || epg.error ? ' · GESPEICHERT' : ''}</small>
+              <h1>{programme.title}</h1>
+              {programme.subtitle && <p className="programme-subtitle">{programme.subtitle}</p>}
+              <p className="time">{programmeTime(programme.start,epg.now)} – {programmeTime(programme.end,programme.start)}</p>
+              {currentProgramme && <progress className="programme-progress" aria-label="Sendungsfortschritt" value={programmeProgress(programme,epg.now)} max={100}/>}
+              {programme.description && <p className="programme-description">{programme.description}</p>}
+              <div className="timeline" ref={timelineRef}>
+                {programmes.map((entry, index) => (
+                  <button key={entry.start} data-programme-selected={programmeIndex === index} className={programmeIndex === index && !tabFocus ? 'selected' : ''} onClick={() => setSlot(index)}>
+                    {programmeTime(entry.start,epg.now)}<br />{entry.title}
+                  </button>
+                ))}
+              </div>
+            </> : <>
+              <small>PROGRAMM</small>
+              <h1>{channels[selected].name}</h1>
+              <p role="status">{(epg.loading && !epg.feed) || epg.feed?.refreshing ? 'Programmdaten werden geladen …' : 'Keine Programmdaten verfügbar.'}</p>
+            </>}
             <button onClick={commit}>Sender ansehen ↵</button>
           </article>
           <aside>

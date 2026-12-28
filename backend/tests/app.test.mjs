@@ -48,7 +48,7 @@ test('Close stops polling and drains an in-flight refresh before closing SQLite'
   const cache={ping:()=>true,close:()=>{closed=true;}};
   const pending=new Promise(resolve=>{finish=resolve;});
   const service={refresh:()=>{started=true;return pending;},idle:()=>pending};
-  const app=buildApp({cache,service,logger:false});
+  const app=buildApp({cache,service,logger:false,epgRefresh:false});
   await app.ready();assert.ok(started);
   const closing=app.close();
   assert.equal(closed,false);

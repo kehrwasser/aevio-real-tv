@@ -2,6 +2,7 @@ import Fastify from 'fastify';
 import {createSqliteCache} from './clips/cache.mjs';
 import {createClipsService,startRefresh,REFRESH_MS} from './clips/service.mjs';
 import {createThumbnailService} from './clips/thumbnails.mjs';
+import {createEpgService,startEpgRefresh} from './epg/service.mjs';
 
 const METHODS = ['GET','HEAD','POST','PUT','PATCH','DELETE','OPTIONS'];
 export function buildApp({
@@ -11,14 +12,19 @@ export function buildApp({
   thumbnails = createThumbnailService(),
   refresh = true,
   refreshMs = REFRESH_MS,
+  epg = createEpgService({cache}),
+  epgRefresh = refresh && process.env.EPG_ENABLED !== 'false',
   logger = {level: process.env.LOG_LEVEL || 'info'}
 } = {}) {
   const app = Fastify({logger,exposeHeadRoutes:false,requestTimeout:30000,bodyLimit:1024*1024});
-  let accepting=true,stopRefresh=()=>{};
-  app.addHook('onReady',async()=>{if(refresh) stopRefresh=startRefresh(service,refreshMs,app.log);});
-  app.addHook('preClose',async()=>{accepting=false;stopRefresh();});
+  let accepting=true,stopRefresh=()=>{},stopEpg=()=>{};
+  app.addHook('onReady',async()=>{if(refresh) stopRefresh=startRefresh(service,refreshMs,app.log);if(epgRefresh) stopEpg=startEpgRefresh(epg,app.log);});
+  app.addHook('preClose',async()=>{accepting=false;stopRefresh();stopEpg();});
   app.addHook('onClose',async()=>{
-    try { await service.idle?.(); }
+    try {
+      const results=await Promise.allSettled([service.idle?.(),epg.idle?.()]);
+      for(const result of results) if(result.status==='rejected') app.log.error({err:result.reason},'Final refresh failed');
+    }
     catch(err) {app.log.error({err},'Final refresh failed');}
     finally {cache.close();}
   });
@@ -30,6 +36,12 @@ export function buildApp({
     return reply.code(ready?200:503).send({status:ready?'ready':'not_ready'});
   });
 
+  app.route({method:METHODS,url:'/api/epg',handler:async(request,reply)=>{
+    reply.header('Cache-Control','no-store');
+    if(request.method!=='GET') return reply.code(405).header('Allow','GET').send({});
+    try {return epg.status();}
+    catch(err){request.log.error({err},'EPG unavailable');return reply.code(503).send({error:'EPG unavailable'});}
+  }});
   app.route({method:METHODS,url:'/api/clips',handler:async(request,reply)=>{
     reply.header('Cache-Control','no-store');
     if(request.method!=='GET') return reply.code(405).header('Allow','GET').send({});

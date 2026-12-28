@@ -9,6 +9,8 @@ get() { curl --fail --silent --show-error --retry 4 --retry-all-errors --max-tim
 get /healthz | grep -q '^ok$'
 get /readyz | python3 -c 'import json,sys; assert json.load(sys.stdin)["status"]=="ready"'
 get / | grep -q 'id="root"'
+get /api/epg | python3 -c 'import json,sys; d=json.load(sys.stdin); assert isinstance(d["channels"],dict) and isinstance(d["providers"],list)'
+[[ "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$url/api/epg")" == 405 ]]
 get /api/clips | python3 -c 'import json,sys; d=json.load(sys.stdin); assert isinstance(d["clips"],list) and isinstance(d["providers"],list)'
 [[ "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$url/api/clips")" == 405 ]]
 [[ "$(curl -s -o /dev/null -w '%{http_code}' "$url/api/clips/thumbnail/000000000000000000000000")" == 404 ]]

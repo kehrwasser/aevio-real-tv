@@ -31,6 +31,7 @@ frontend (Caddy, static React/Vite build)
   ▼
 backend (Fastify, Node.js 24, port 3000 – Compose network only)
   ├─ Discovery → clustering → matching → ranking
+  ├─ EPG → XMLTV import → channel mapping → cached schedules
   ├─ Thumbnail service (bounded RAM cache)
   ├─ SQLite (/data/clips.sqlite) → aevio-data named volume
   └─ Public broadcaster/news endpoints (outbound HTTPS)
@@ -83,9 +84,20 @@ The direct HTTPS HLS URLs are broadcaster/CDN candidates documented in [Free-TV]
 
 The new URLs are **not live-verified** in the development sandbox (external CDN access unavailable). Browser CORS, geo-restrictions, stream changes and programme availability can affect playback. Test each channel from the intended viewer network before production deployment; no proxy or access-control circumvention is implemented. ntv, Euronews, DMAX and Tele 5 remain pending until a suitable direct official stream is confirmed. ONE, tagesschau24 and ARD alpha are intentionally omitted because their linear channels [end on 1 January 2027](https://hilfe.ard.de/artikel/abschaltung-fernsehprogramme/).
 
+## Electronic programme guide (EPG)
+
+The backend now imports real programme schedules from [FreeEPG's documented German XMLTV feed](https://free-epg.de/docs/api) (default `https://free-epg.de/api/epg/de.xml.gz`). The independent `backend/src/epg/` module supports compressed and plain XMLTV, explicit channel IDs and display-name aliases for all 22 catalog stations, and provider adapters via `discover(now, signal)`. Regional variants must match explicitly; unmatched channels are left empty. XMLTV timestamps are normalized to Unix milliseconds and displayed in Europe/Berlin time.
+
+- Startup refresh and subsequent updates every six hours; failed imports retry after 15 minutes. HTTP timeouts, size limits, XML validation and rejection of custom entity declarations protect the importer.
+- The latest successful schedules are stored in the existing SQLite volume. Failed or incomplete imports retain relevant cached programmes and mark retained schedules as stale. Expired entries are never shown as current.
+- `GET /api/epg` returns the cached schedule for each mapped channel for up to seven days, with update time, source and status. It never waits for the upstream network; readiness and live playback remain independent. The frontend polls while the live guide is open, shows a progress bar for an actual current programme, and scrolls the future programme timeline with the remote. When a channel has no mapped entries, it explicitly says so.
+- Configuration: `AEVIO_EPG_URL` (Compose) or `EPG_XMLTV_URL` (backend) overrides the HTTPS XMLTV source. `AEVIO_EPG_ENABLED=false` / `EPG_ENABLED=false` disables automatic network imports; previously cached data remain available.
+
+The FreeEPG endpoint is documented but external network access was unavailable for a live test. The tests use deterministic XMLTV fixtures, so actual channel IDs, coverage and feed freshness must still be validated from the deployment host. Free access does not establish redistribution rights: verify source and underlying programme metadata licences before any public/commercial deployment, or disable/import from an authorized feed.
+
 ## Remote navigation
 
-- **Sender** is the default mode. Down selects the next channel and Up the previous channel, without changing the playing channel; Left / Right browse the mock EPG; Enter tunes to the selected live channel.
+- **Sender** is the default mode. Down selects the next channel and Up the previous channel, without changing the playing channel; Left / Right browse the real EPG; Enter tunes to the selected live channel.
 - **Switch modes:** press **1** (Sender) or **2** (Clips) at any time, including while the menu is closed. Alternatively, open the menu, press Left at the first EPG entry to focus the tabs, then Right for Clips (Left for Sender). Enter or Down enters the selected mode. A keyboard's Tab key also toggles tab focus.
 - **Clips:** navigate the three-column grid with the four arrows. Up from the top row returns to the tabs. Enter starts the selected MP4/HLS clip.
 - **Escape / Back:** close the overlay. During clip playback, Back opens the clips menu again; the current media stays in the background until another item is selected. On clip completion the clip menu opens; no unrelated autoplay.
@@ -126,7 +138,7 @@ Set `CHROMIUM_PATH` to use an existing compatible Chromium/Chrome. No real video
 
 ## Scope / limitations
 
-- Four original live channels remain: Das Erste, ZDF, ARTE and 3sat. EPG remains mock data.
+- The 22 live channels remain available even if programme data is unavailable. The upstream EPG feed and the live CDN streams have not been verified from the intended viewer network; actual per-channel coverage may vary.
 - No video files are stored, proxied or retransmitted. Playback links point directly to the broadcasters. Thumbnail image bytes are fetched on demand from broadcaster sites and cached in memory. Verify their usage rights and conditions before public/commercial deployment, especially RSS/metadata and thumbnail usage ([Tagesschau RSS terms](https://www.tagesschau.de/infoservices/rssfeeds)).
 - The latest 250 MediathekView entries are sampled, not an exhaustive crawler. Its response does not reliably supply thumbnails, so Aevio resolves original artwork via broadcaster metadata. If the original image is unavailable, an MP4 tile tries a paused frame from the actual clip; if that also fails, it displays a labelled fallback tile. Stream expiry, geoblocking, CORS and browser sound-autoplay restrictions remain possible. There is no DRM bypass.
 - Matching is intentionally heuristic, not semantic embeddings; same-event variants and publisher aliases can still evade deduplication. No personalized recommendations, persistent watch history or episode sequencing yet.
