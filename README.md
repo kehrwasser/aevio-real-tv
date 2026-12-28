@@ -1,27 +1,61 @@
 # Aevio Real TV
 
-Minimal React / TypeScript / SCSS TV-first prototype with a fullscreen HLS live player, a channel browser, and a muted picture-in-picture preview.
+TV-first React / TypeScript / SCSS prototype with a fullscreen HLS live player, a channel browser, muted picture-in-picture preview and a modular short-video feed.
 
 ## Start
 
+Requires Node.js 22.13+ (built-in SQLite).
+
 ```bash
-npm install
+npm ci
 npm run dev
 ```
 
-Open the URL printed by Vite.
+Open the URL printed by Vite. For a built preview: `npm run build && npm run preview`. Both modes expose the same-origin `GET /api/clips` endpoint; serving only the static `dist` directory will not provide clips.
 
-## Navigation
+## Remote navigation
 
-- **Up / Down:** select the next / previous channel cyclically, without changing the playing channel.
-- **Left / Right:** browse the selected channel's EPG entries.
-- **Enter:** tune to the selected channel.
-- **Escape:** close the channel overlay.
-- The on-screen buttons work with a mouse too.
+- **Sender** is the default mode. Up / Down cycle through channels without changing the playing channel; Left / Right browse the mock EPG; Enter tunes to the selected live channel.
+- **Switch modes:** open the menu, press Left at the first EPG entry to focus the tabs, then Right for Clips (Left for Sender). Enter or Down enters the selected mode. A keyboard's Tab key also toggles tab focus.
+- **Clips:** navigate the three-column grid with the four arrows. Up from the top row returns to the tabs. Enter starts the selected MP4/HLS clip.
+- **Escape / Back:** close the overlay. During clip playback, Back opens the clips menu again; the current media stays in the background until another item is selected. On clip completion the clip menu opens; no unrelated autoplay.
+- On-screen controls and tiles also support a mouse.
 
-## Notes
+## Clips service
 
-- Four channels: Das Erste, ZDF, ARTE and 3sat.
-- EPG titles, descriptions and schedules are **mock data**, not a live TV guide. The picture-in-picture player always previews the *live* channel, even while browsing a future programme.
-- Live stream URLs, availability, CORS and browser autoplay compatibility have not been verified. Browsers can require a click before sound-enabled playback starts.
-- No backend is needed for the prototype.
+```text
+Google News RSS + Tagesschau RSS -> news providers -> event clustering
+                                                        |
+MediathekViewWeb + Tagesschau API -> clip providers -> matching + ranking
+                                                        |
+                                          GET /api/clips -> TV grid
+```
+
+- `server/clips/providers/news.mjs`: RSS adapters, normalized news article metadata. Google News is an external relevance input, not a reconstruction of Google's internal algorithm. Further RSS feeds can be registered through `NEWS_FEEDS`.
+- `server/clips/providers/mediathek.mjs`: latest short entries across indexed broadcasters, using [MediathekViewWeb](https://mediathekviewweb.de/) POST /api/query ([API reference](https://gist.github.com/bagbag/a2888478d27de0e989cf777f81fb33de)).
+- `server/clips/providers/tagesschau.mjs`: embedded videos from the [Tagesschau homepage API](https://www.tagesschau.de/api2u/homepage), including thumbnails when supplied.
+- `events.mjs`: token-based headline clustering across distinct publishers (approximate publisher identity), weighted by recency and source count.
+- `ranking.mjs`: lexical matching of clip titles/descriptions with clustered events, relevance and freshness scoring, one clip per event before secondary clips; maximum two per detected event. Unmatched clips are shown afterwards and not incorrectly labelled as news.
+- `service.mjs`: refresh on server startup and every five minutes; concurrent requests share a refresh. Providers have timeouts and fail independently. Only clips of 10–600 seconds from the last 48 hours qualify. The latest successful metadata from each provider are kept in local SQLite (`.aevio/clips.sqlite`, ignored by Git) as a bounded fallback when a source fails.
+- `src/clips/`: independent clip data hook, grid, navigation and types. Existing live player supports MP4 as well as native/HLS.js HLS.
+
+The endpoint returns `{ updatedAt, clips, providers }`. Each provider reports `ok`, `stale`, or `unavailable`. The client refreshes while the clips menu is open. The timestamp is the refresh attempt time, not a claim that every source is current.
+
+## Tests
+
+```bash
+npm test             # providers, validity, clustering, matching, ranking, cache, HTTP, grid navigation
+npm run build        # TypeScript checking + Vite build
+npx playwright-core install chromium --only-shell
+npm run test:e2e     # mocked feeds/media, actual browser keyboard navigation
+```
+
+Set `CHROMIUM_PATH` to use an existing compatible Chromium/Chrome. No real video media is downloaded by the automated browser test.
+
+## Scope / limitations
+
+- Four original live channels remain: Das Erste, ZDF, ARTE and 3sat. EPG remains mock data.
+- No video files are stored, proxied or retransmitted. Playback links point directly to the broadcasters. Verify their usage rights and conditions before public/commercial deployment, especially RSS/metadata and thumbnail usage ([Tagesschau RSS terms](https://www.tagesschau.de/infoservices/rssfeeds)).
+- The latest 250 MediathekView entries are sampled, not an exhaustive crawler. Its response does not reliably supply thumbnails; such clips display a labelled fallback tile. Stream expiry, geoblocking, CORS and browser sound-autoplay restrictions remain possible. There is no DRM bypass.
+- Matching is intentionally heuristic, not semantic embeddings; same-event variants and publisher aliases can still evade deduplication. No personalized recommendations, persistent watch history or episode sequencing yet.
+- Vite preview is for local evaluation, not a hardened public production server.

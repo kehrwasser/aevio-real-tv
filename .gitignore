@@ -41,3 +41,7 @@ pnpm-debug.log*
 
 # macOS Finder archives
 __MACOSX/
+
+
+# Local Aevio metadata cache
+.aevio/

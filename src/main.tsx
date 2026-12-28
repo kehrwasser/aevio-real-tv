@@ -2,6 +2,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import Hls from 'hls.js';
 import './style.scss';
+import { ClipsGrid } from './clips/ClipsGrid';
+import { moveClip, type Direction } from './clips/navigation';
+import { useClips } from './clips/useClips';
+import type { Clip } from './clips/types';
 
 const channels = [
   { name: 'Das Erste', url: 'https://daserste-live.ard-mcdn.de/daserste/live/hls/de/master.m3u8' },
@@ -22,7 +26,9 @@ const epg = channels.map((channel) =>
 const wrap = (index: number) => (index + channels.length) % channels.length;
 const time = (date: Date) => date.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
 
-function Player({ index, preview = false }: { index: number; preview?: boolean }) {
+function Player({ url, format = 'hls', preview = false, onEnded, retrySignal = 0 }: {
+  url: string; format?: 'hls' | 'mp4'; preview?: boolean; onEnded?: () => void; retrySignal?: number;
+}) {
   const ref = useRef<HTMLVideoElement>(null);
   const [error, setError] = useState('');
 
@@ -37,12 +43,12 @@ function Player({ index, preview = false }: { index: number; preview?: boolean }
     const fail = () => setError('Stream momentan nicht verfügbar.');
     video.addEventListener('error', fail);
 
-    if (video.canPlayType('application/vnd.apple.mpegurl')) {
-      video.src = channels[index].url;
+    if (format === 'mp4' || video.canPlayType('application/vnd.apple.mpegurl')) {
+      video.src = url;
       video.addEventListener('loadedmetadata', play);
     } else if (Hls.isSupported()) {
       hls = new Hls();
-      hls.loadSource(channels[index].url);
+      hls.loadSource(url);
       hls.attachMedia(video);
       hls.on(Hls.Events.MANIFEST_PARSED, play);
       hls.on(Hls.Events.ERROR, (_, data) => {
@@ -60,7 +66,10 @@ function Player({ index, preview = false }: { index: number; preview?: boolean }
       video.removeAttribute('src');
       video.load();
     };
-  }, [index, preview]);
+  }, [url, format, preview]);
+  useEffect(() => {
+    if (retrySignal && !preview) ref.current?.play().then(() => setError('')).catch(() => {});
+  }, [retrySignal, preview]);
 
   return (
     <div className={'player ' + (preview ? 'preview' : 'main')}>
@@ -69,6 +78,7 @@ function Player({ index, preview = false }: { index: number; preview?: boolean }
         autoPlay
         playsInline
         muted={preview}
+        onEnded={onEnded}
         onClick={() => {
           if (!preview) ref.current?.play().then(() => setError('')).catch(() => {});
         }}
@@ -87,6 +97,17 @@ function App() {
   const [selected, setSelected] = useState(0);
   const [open, setOpen] = useState(false);
   const [slot, setSlot] = useState(0);
+  const [mode, setMode] = useState<'live' | 'clips'>('live');
+  const [tabFocus, setTabFocus] = useState(false);
+  const [clipIndex, setClipIndex] = useState(0);
+  const [focusedClipId, setFocusedClipId] = useState<string | null>(null);
+  const [playingClip, setPlayingClip] = useState<Clip | null>(null);
+  const [retrySignal, setRetrySignal] = useState(0);
+  const [playSequence, setPlaySequence] = useState(0);
+  const { feed, loading, error } = useClips(open && mode === 'clips');
+  const clips = feed?.clips ?? [];
+  const identityIndex = clips.findIndex(c => c.id === focusedClipId);
+  const currentIndex = identityIndex >= 0 ? identityIndex : Math.max(0, Math.min(clipIndex, clips.length - 1));
   const move = (delta: number) => {
     setSelected(wrap((open ? selected : active) + delta));
     setSlot(0);
@@ -94,54 +115,109 @@ function App() {
   };
   const commit = () => {
     setActive(selected);
+    setPlayingClip(null);
     setOpen(false);
     setSlot(0);
+    setTabFocus(false);
+  };
+  const playClip = (clip: Clip) => {
+    setPlayingClip(clip);
+    setPlaySequence(value => value + 1);
+    setClipIndex(Math.max(0, clips.findIndex(item => item.id === clip.id)));
+    setFocusedClipId(clip.id);
+    setOpen(false);
+    setTabFocus(false);
+    setRetrySignal(value => value + 1);
+  };
+  const openMenu = () => {
+    setSelected(active);
+    setSlot(0);
+    setOpen(true);
+    setTabFocus(false);
+  };
+  const chooseMode = (next: 'live' | 'clips') => {
+    setMode(next);
+    setTabFocus(false);
   };
 
+  function handleKey(key: string) {
+    if (key === 'Escape' || key === 'Backspace' || key === 'GoBack' || key === 'BrowserBack') {
+      if (open) { setOpen(false); setTabFocus(false); }
+      else if (playingClip) openMenu();
+      return;
+    }
+    if (!open) {
+      if (mode === 'live' && key === 'ArrowUp') move(1);
+      else if (mode === 'live' && key === 'ArrowDown') move(-1);
+      else if (key === 'Enter' && playingClip) { setRetrySignal(value => value + 1); openMenu(); }
+      else openMenu();
+      return;
+    }
+    if (key === 'Tab') { setTabFocus(value => !value); return; }
+    if (tabFocus) {
+      if (key === 'ArrowLeft') setMode('live');
+      else if (key === 'ArrowRight') setMode('clips');
+      else if (key === 'ArrowDown' || key === 'Enter') setTabFocus(false);
+      return;
+    }
+    if (mode === 'clips') {
+      if (key === 'Enter') {
+        if (clips[currentIndex]) playClip(clips[currentIndex]);
+        else setTabFocus(true);
+      } else if (key.startsWith('Arrow')) {
+        const next = moveClip(currentIndex, key as Direction, clips.length);
+        if (next < 0) setTabFocus(true);
+        else { setClipIndex(next); setFocusedClipId(clips[next]?.id ?? null); }
+      }
+      return;
+    }
+    switch (key) {
+      case 'ArrowUp': move(1); break;
+      case 'ArrowDown': move(-1); break;
+      case 'ArrowRight': setSlot(value => Math.min(value + 1, epg[selected].length - 1)); break;
+      case 'ArrowLeft':
+        if (slot === 0) setTabFocus(true);
+        else setSlot(value => Math.max(0, value - 1));
+        break;
+      case 'Enter': commit(); break;
+    }
+  }
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
-      if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter', 'Escape'].includes(event.key)) return;
+      if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter', 'Escape', 'Backspace', 'GoBack', 'BrowserBack', 'Tab'].includes(event.key)) return;
       event.preventDefault();
-      switch (event.key) {
-        case 'ArrowUp': move(1); break;
-        case 'ArrowDown': move(-1); break;
-        case 'ArrowRight':
-          if (open) setSlot((value) => Math.min(value + 1, epg[selected].length - 1));
-          else { setSelected(active); setSlot(0); setOpen(true); }
-          break;
-        case 'ArrowLeft':
-          if (open) setSlot((value) => Math.max(0, value - 1));
-          break;
-        case 'Enter':
-          if (open) commit();
-          else { setSelected(active); setSlot(0); setOpen(true); }
-          break;
-        case 'Escape': setOpen(false); break;
-      }
+      if (event.key === 'Enter' && event.repeat) return;
+      handleKey(event.key);
     };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [active, selected, open]);
+  });
 
   const programme = epg[selected][slot];
   return (
     <main>
-      <Player index={active} />
-      <div className="station">LIVE · {channels[active].name}</div>
+      <Player key={playingClip ? 'clip-' + playSequence : 'live'} url={playingClip?.url ?? channels[active].url} format={playingClip?.format ?? 'hls'} retrySignal={retrySignal}
+        onEnded={playingClip ? () => { setOpen(true); setMode('clips'); setTabFocus(false); } : undefined} />
+      <div className="station">{playingClip ? playingClip.source + ' · ' + playingClip.title : 'LIVE · ' + channels[active].name}</div>
       {open && (
-        <section className="overlay">
+        <section className={'overlay ' + (mode === 'clips' ? 'clips-overlay' : '')}>
+          <div className="mode-tabs" role="tablist" aria-label="Ansicht">
+            <button role="tab" aria-selected={mode === 'live'} className={(mode === 'live' ? 'active-tab ' : '') + (mode === 'live' && tabFocus ? 'selected' : '')} onClick={() => chooseMode('live')}>Sender</button>
+            <button role="tab" aria-selected={mode === 'clips'} className={(mode === 'clips' ? 'active-tab ' : '') + (mode === 'clips' && tabFocus ? 'selected' : '')} onClick={() => chooseMode('clips')}>Clips</button>
+          </div>
+          {mode === 'clips' ? <ClipsGrid feed={feed} loading={loading} error={error} index={currentIndex} focused={!tabFocus} onPlay={playClip} /> : <>
           <nav>
             <small>SENDER</small>
             {channels.map((channel, index) => (
               <button
                 key={channel.name}
-                className={selected === index ? 'selected' : ''}
+                className={selected === index && !tabFocus ? 'selected' : ''}
                 onClick={() => { setSelected(index); setSlot(0); }}
-                onDoubleClick={() => { setActive(index); setOpen(false); }}
+                onDoubleClick={() => { setActive(index); setPlayingClip(null); setOpen(false); }}
               >
                 {String(index + 1).padStart(2, '0')}
                 <strong>{channel.name}</strong>
-                {active === index && <span>LIVE</span>}
+                {active === index && !playingClip && <span>LIVE</span>}
               </button>
             ))}
           </nav>
@@ -152,7 +228,7 @@ function App() {
             <p>{programme.description}</p>
             <div className="timeline">
               {epg[selected].map((entry, index) => (
-                <button key={index} className={slot === index ? 'selected' : ''} onClick={() => setSlot(index)}>
+                <button key={index} className={slot === index && !tabFocus ? 'selected' : ''} onClick={() => setSlot(index)}>
                   {time(entry.start)}<br />{entry.title}
                 </button>
               ))}
@@ -160,30 +236,24 @@ function App() {
             <button onClick={commit}>Sender ansehen ↵</button>
           </article>
           <aside>
-            <Player index={selected} preview />
+            <Player url={channels[selected].url} preview />
             <small>LIVE-VORSCHAU · STUMM</small>
             <h2>{channels[selected].name}</h2>
           </aside>
+          </>}
         </section>
       )}
       <footer>
-        <button onClick={() => move(1)}>↑</button>
-        <button onClick={() => move(-1)}>↓</button>
-        <span>Sender</span>
-        <button onClick={() => {
-          if (!open) { setSelected(active); setSlot(0); setOpen(true); }
-          else setSlot((value) => Math.max(0, value - 1));
-        }}>←</button>
-        <button onClick={() => {
-          if (!open) { setSelected(active); setSlot(0); setOpen(true); }
-          else setSlot((value) => Math.min(value + 1, 4));
-        }}>→</button>
-        <span>Programm</span>
-        <button onClick={() => open ? commit() : (setSelected(active), setSlot(0), setOpen(true))}>OK</button>
-        <button onClick={() => setOpen(false)}>Esc</button>
+        {(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'] as const).map((key,i) =>
+          <button key={key} aria-label={key} onClick={() => handleKey(key)}>{['↑','↓','←','→'][i]}</button>)}
+        <span>{mode === 'live' ? 'Sender / Programm' : 'Clips'}</span>
+        <button onClick={() => handleKey('Enter')}>OK</button>
+        <button onClick={() => handleKey('Escape')}>Esc</button>
+        {open && <span>{tabFocus ? '← → Modus · ↓ Auswahl' : mode === 'live' ? '← am Programmanfang: Modus' : '↑ über der ersten Reihe: Modus'}</span>}
       </footer>
     </main>
   );
 }
 
 createRoot(document.getElementById('root')!).render(<App />);
+
