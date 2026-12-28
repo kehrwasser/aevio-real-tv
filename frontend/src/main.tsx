@@ -8,12 +8,7 @@ import { useClips } from './clips/useClips';
 import type { Clip } from './clips/types';
 import { playAutomatically } from './player/autoplay';
 
-const channels = [
-  { name: 'Das Erste', url: 'https://daserste-live.ard-mcdn.de/daserste/live/hls/de/master.m3u8' },
-  { name: 'ZDF', url: 'https://zdf-hls-15.akamaized.net/hls/live/2016498/de/veryhigh/master.m3u8' },
-  { name: 'ARTE', url: 'https://artesimulcast.akamaized.net/hls/live/2030993/artelive_de/master.m3u8' },
-  { name: '3sat', url: 'https://zdf-hls-18.akamaized.net/hls/live/2016501/dach/veryhigh/master.m3u8' }
-];
+import { channels, wrapChannel } from './player/channels';
 
 // Illustrative programme guide only; replace with a real EPG provider.
 const epg = channels.map((channel) =>
@@ -24,7 +19,6 @@ const epg = channels.map((channel) =>
     end: new Date(Date.now() + (i * 60 + 40) * 60000)
   }))
 );
-const wrap = (index: number) => (index + channels.length) % channels.length;
 const time = (date: Date) => date.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
 
 function Player({ url, format = 'hls', preview = false, onEnded, retrySignal = 0 }: {
@@ -118,6 +112,7 @@ function Player({ url, format = 'hls', preview = false, onEnded, retrySignal = 0
 }
 
 function App() {
+  const channelListRef = useRef<HTMLDivElement>(null);
   const [active, setActive] = useState(0);
   const [selected, setSelected] = useState(0);
   const [open, setOpen] = useState(false);
@@ -134,7 +129,7 @@ function App() {
   const identityIndex = clips.findIndex(c => c.id === focusedClipId);
   const currentIndex = identityIndex >= 0 ? identityIndex : Math.max(0, Math.min(clipIndex, clips.length - 1));
   const move = (delta: number) => {
-    setSelected(wrap((open ? selected : active) + delta));
+    setSelected(wrapChannel((open ? selected : active) + delta));
     setSlot(0);
     setOpen(true);
   };
@@ -221,6 +216,18 @@ function App() {
     return () => window.removeEventListener('keydown', key);
   });
 
+  useEffect(() => {
+    if (!open || mode !== 'live') return;
+    const list = channelListRef.current;
+    const item = list?.querySelector<HTMLElement>('[data-channel-selected="true"]');
+    if (!list || !item) return;
+    // Scroll only the channel list, never the main player or programme guide.
+    const bounds = list.getBoundingClientRect();
+    const row = item.getBoundingClientRect();
+    if (row.top < bounds.top) list.scrollTop -= bounds.top - row.top;
+    else if (row.bottom > bounds.bottom) list.scrollTop += row.bottom - bounds.bottom;
+  }, [open, mode, selected]);
+
   const programme = epg[selected][slot];
   return (
     <main>
@@ -236,9 +243,11 @@ function App() {
           {mode === 'clips' ? <ClipsGrid feed={feed} loading={loading} error={error} index={currentIndex} focused={!tabFocus} onPlay={playClip} /> : <>
           <nav>
             <small>SENDER</small>
+            <div className="channel-list" ref={channelListRef}>
             {channels.map((channel, index) => (
               <button
                 key={channel.name}
+                data-channel-selected={selected === index}
                 className={selected === index && !tabFocus ? 'selected' : ''}
                 onClick={() => { setSelected(index); setSlot(0); }}
                 onDoubleClick={() => { setActive(index); setPlayingClip(null); setOpen(false); }}
@@ -248,6 +257,7 @@ function App() {
                 {active === index && !playingClip && <span>LIVE</span>}
               </button>
             ))}
+            </div>
           </nav>
           <article>
             <small>{slot === 0 ? 'JETZT' : 'DANACH'} · DEMO-EPG</small>

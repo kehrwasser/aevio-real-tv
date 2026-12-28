@@ -25,6 +25,17 @@ try {
   const key = name => page.keyboard.press(name);
   await page.locator('.station').waitFor();
   assert.match(await page.locator('.station').innerText(), /Das Erste/);
+  await key('ArrowUp');
+  assert.match(await page.locator('nav .selected').innerText(), /DELUXE MUSIC/);
+  assert.equal(await page.locator('nav button').count(), 22);
+  assert.equal(await page.locator('.channel-list').evaluate(list => {
+    const row = list.querySelector('.selected').getBoundingClientRect();
+    const bounds = list.getBoundingClientRect();
+    return row.top >= bounds.top - 1 && row.bottom <= bounds.bottom + 1;
+  }), true);
+  assert.match(await page.locator('.station').innerText(), /Das Erste/);
+  await key('ArrowDown');
+  assert.match(await page.locator('nav .selected').innerText(), /Das Erste/);
   await key('ArrowDown');
   assert.match(await page.locator('nav .selected').innerText(), /ZDF/);
   await key('ArrowUp');

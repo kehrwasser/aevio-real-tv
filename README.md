@@ -75,6 +75,14 @@ AEVIO_VERSION=sha-<full-commit-sha> docker compose up -d --no-build --pull alway
 
 Replace the placeholder with a published SHA tag, or use `AEVIO_VERSION=latest` for the moving main tag. If GHCR packages are private, authenticate using `docker login ghcr.io` with appropriate package-read permissions. Publication requires the repository's Actions/package permissions. To smoke-test a local running stack: `bash scripts/compose-smoke.sh` (it recreates the backend and writes/removes a test row).
 
+## Live channel catalog
+
+The modular catalog in `frontend/src/player/channels.ts` contains 22 channels: the original four, nine regional ARD channels (NDR Hamburg, WDR, BR Süd, MDR Sachsen, SWR Baden-Württemberg, hr, rbb Berlin, SR and Radio Bremen), KiKA, phoenix, Neo, Info, Deutsche Welle, WELT, N24 Doku, SPORT1 and DELUXE MUSIC. The remote-controlled list scrolls automatically to the selection.
+
+The direct HTTPS HLS URLs are broadcaster/CDN candidates documented in [Free-TV](https://github.com/Free-TV/IPTV/blob/master/lists/germany.md), [iptv-org](https://github.com/iptv-org/iptv/blob/master/streams/de.m3u), [the N24 Doku stream discussion](https://www.dvbviewer.tv/forum/topic/68663-stream-l%C3%A4uft-nicht-mehr-im-media-server/) and [SPORT1 stream listing](https://github.com/udayaraj35/IPTV-Web-Player/blob/main/src/data/curatedChannels.ts). Official live offerings: [ARD](https://hilfe.ard.de/mediathek/ueber-die-mediathek-mt/sender-in-der-ard-mediathek/), [ZDF](https://www.zdf.de/live-tv), [WELT](https://www.welt.de/tv-programm-live-stream/), [SPORT1](https://www.sport1.de/tv-video/tv), [DELUXE MUSIC](https://deluxemusic.de/sender/deluxe-music/).
+
+The new URLs are **not live-verified** in the development sandbox (external CDN access unavailable). Browser CORS, geo-restrictions, stream changes and programme availability can affect playback. Test each channel from the intended viewer network before production deployment; no proxy or access-control circumvention is implemented. ntv, Euronews, DMAX and Tele 5 remain pending until a suitable direct official stream is confirmed. ONE, tagesschau24 and ARD alpha are intentionally omitted because their linear channels [end on 1 January 2027](https://hilfe.ard.de/artikel/abschaltung-fernsehprogramme/).
+
 ## Remote navigation
 
 - **Sender** is the default mode. Down selects the next channel and Up the previous channel, without changing the playing channel; Left / Right browse the mock EPG; Enter tunes to the selected live channel.
