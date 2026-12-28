@@ -108,3 +108,23 @@ test('successful import does not schedule another request for six hours',async()
   at+=EPG_REFRESH_MS-1;await service.refresh();assert.equal(calls,1);
   at++;await service.refresh();assert.equal(calls,2);
 });
+
+test('FreeEPG IDs verified on the German feed recognize the correct variants',()=>{
+  const ids=['wdrfernsehenköln.de','brfernsehensüd.de','mdrsachsen.de','swrfernsehenbw.de','ndrhamburg.de','radiobrementv.de','hr.de','deutschewelletv.de','dweur.de'];
+  const xml='<tv>'+ids.map(id=>'<channel id="'+id+'"><display-name>DE - '+id+'</display-name></channel>').join('')+
+    ids.map(id=>'<programme channel="'+id+'" start="20261228103000 +0100" stop="20261228113000 +0100"><title>Fixture</title></programme>').join('')+'</tv>';
+  const data=parseXmltv(xml,now);
+  assert.deepEqual(Object.keys(data).sort(),['WDR','BR Süd','MDR Sachsen','SWR Baden-Württemberg','NDR Hamburg','Radio Bremen','hr'].sort());
+});
+test('streaming parser tolerates split UTF-8 sequences and split gzip magic bytes',async()=>{
+  for(const payload of [Buffer.from(fixture.replace('Aktuelles &amp; mehr','Übung &amp; mehr')),gzipSync(fixture.replace('Aktuelles &amp; mehr','Übung &amp; mehr'))]){
+    let offset=0;
+    const provider=xmltvProvider({fetcher:async()=>new Response(new ReadableStream({
+      pull(controller){
+        if(offset===payload.length)return controller.close();
+        controller.enqueue(payload.subarray(offset,++offset));
+      }
+    }))});
+    assert.equal((await provider.discover(now))['Das Erste'][0].title,'Übung & mehr');
+  }
+});
