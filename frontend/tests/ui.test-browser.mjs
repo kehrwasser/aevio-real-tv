@@ -18,8 +18,9 @@ try {
         {title:'Erste Testsendung',subtitle:'',description:'EPG-Test',start:now-600000,end:now+600000}
       ]},
       'ZDF':{updatedAt:now,provider:'fixture',status:'ok',programmes:[
-        {title:'Aktuelle Testsendung',subtitle:'',description:'Echte Daten aus der Testquelle',start:now-600000,end:now+600000},
-        {title:'Nächste Testsendung',subtitle:'',description:'',start:now+600000,end:now+3600000}
+        {title:'Aktuelle Testsendung',subtitle:'',description:'Eine ausführliche Programmbeschreibung mit vielen Details. '.repeat(60),start:now-600000,end:now+600000},
+        {title:'Nächste Testsendung',subtitle:'',description:'',start:now+600000,end:now+3600000},
+        {title:'Dritte Testsendung',subtitle:'',description:'',start:now+3600000,end:now+7200000}
       ]}
     }
   }}));
@@ -48,8 +49,10 @@ try {
     return row.top >= bounds.top - 1 && row.bottom <= bounds.bottom + 1;
   }), true);
   assert.match(await page.locator('.station').innerText(), /Das Erste/);
+  const liveHeight=await page.locator('.overlay').evaluate(el=>el.getBoundingClientRect().height);
   await key('ArrowDown');
   assert.match(await page.locator('nav .selected').innerText(), /Das Erste/);
+  assert.equal(await page.locator('.overlay').evaluate(el=>el.getBoundingClientRect().height),liveHeight);
   await key('ArrowDown');
   assert.match(await page.locator('nav .selected').innerText(), /ZDF/);
   await key('ArrowUp');
@@ -57,11 +60,37 @@ try {
   await key('ArrowDown');
   assert.equal(await page.locator('.preview video').evaluate(v=>v.muted),true);
   assert.match(await page.locator('.station').innerText(), /Das Erste/);
-  await page.getByText('Aktuelle Testsendung',{exact:true}).first().waitFor();
+  await page.locator('.programme-guide h1').filter({hasText:'Aktuelle Testsendung'}).waitFor();
   assert.equal(await page.locator('progress.programme-progress').count(),1);
+  assert.equal(await page.locator('.programme-card').count(),2);
+  assert.match(await page.locator('.programme-card').first().innerText(),/JETZT.*Aktuelle Testsendung/s);
+  assert.match(await page.locator('.programme-card').last().innerText(),/DANACH.*Nächste Testsendung/s);
+  assert.equal(await page.getByText('Dritte Testsendung').count(),0);
+  assert.equal(await page.locator('.overlay').evaluate(el=>el.getBoundingClientRect().height),liveHeight);
   await key('ArrowRight');
-  assert.match(await page.locator('.timeline .selected').innerText(), /Nächste Testsendung/);
-  assert.equal(await page.locator('progress.programme-progress').count(),0);
+  assert.match(await page.locator('.programme-guide h1').innerText(),/Aktuelle Testsendung/);
+  const more=page.getByRole('button',{name:'Mehr anzeigen'});
+  await more.waitFor();
+  assert.equal(await page.locator('.programme-description').evaluate(el=>el.scrollHeight>el.clientHeight),true);
+  await more.click();
+  assert.equal(await page.locator('.programme-card').count(),0);
+  assert.equal(await page.locator('.tune-button').count(),0);
+  assert.equal(await page.getByRole('button',{name:'Weniger anzeigen'}).getAttribute('aria-expanded'),'true');
+  assert.equal(await page.locator('.overlay').evaluate(el=>el.getBoundingClientRect().height),liveHeight);
+  await page.getByRole('button',{name:'Weniger anzeigen'}).click();
+  assert.equal(await page.locator('.programme-card').count(),2);
+  assert.equal(await page.locator('.tune-button').count(),1);
+  assert.equal(await page.locator('.overlay').evaluate(el=>el.getBoundingClientRect().height),liveHeight);
+  await key('i');
+  assert.equal(await page.locator('.programme-card').count(),0);
+  await key('i');
+  assert.equal(await page.locator('.programme-card').count(),2);
+  await page.getByRole('button',{name:'Overlay schließen'}).click();
+  assert.equal(await page.locator('.overlay').count(),0);
+  await key('ArrowDown');
+  await page.mouse.click(10,10);
+  assert.equal(await page.locator('.overlay').count(),0);
+  assert.match(await page.locator('.station').innerText(),/Das Erste/);
   await key('2');
   assert.equal(await page.locator('[aria-keyshortcuts="2"]').getAttribute('aria-selected'),'true');
   await page.locator('.clip-card').first().waitFor();
@@ -86,5 +115,24 @@ try {
   await key('2');
   await page.locator('.clip-card').first().waitFor();
   assert.equal(await page.locator('[aria-keyshortcuts="2"]').getAttribute('aria-selected'),'true');
+  assert.equal(await page.locator('.overlay').evaluate(el=>el.getBoundingClientRect().height),liveHeight);
+  await page.mouse.click(10,10);
+  assert.equal(await page.locator('.overlay').count(),0);
+  await key('2');
+  await page.getByRole('button',{name:'Overlay schließen'}).click();
+  assert.equal(await page.locator('.overlay').count(),0);
+  // At narrow widths the two slots still stay side by side and the live
+  // guide's height is independent of the selected programme.
+  await page.setViewportSize({width:390,height:844});
+  await key('1');
+  await page.locator('.programme-guide h1').filter({hasText:'Aktuelle Testsendung'}).waitFor();
+  const mobileHeight=await page.locator('.overlay').evaluate(el=>el.getBoundingClientRect().height);
+  const [firstCard,secondCard]=await page.locator('.programme-card').evaluateAll(elements=>elements.map(el=>{const r=el.getBoundingClientRect();return {x:r.x,y:r.y};}));
+  assert.equal(firstCard.y,secondCard.y);
+  assert.ok(secondCard.x>firstCard.x);
+  await key('ArrowUp');
+  assert.equal(await page.locator('.overlay').evaluate(el=>el.getBoundingClientRect().height),mobileHeight);
+  await page.getByRole('button',{name:'Overlay schließen'}).click();
+  assert.equal(await page.locator('.overlay').count(),0);
   console.log('PASS: corrected arrows, mode shortcuts from closed/open overlay, thumbnail loading, preview, clip selection, return to live TV');
 } finally { await browser?.close(); await server.close(); }

@@ -21,3 +21,12 @@ export const isCurrent = (p: Programme, now: number) => p.start <= now && now < 
 export const futureProgrammes = (items: Programme[], now: number) => items.filter(p => p.end > now);
 export const programmeProgress = (p: Programme, now: number) =>
   Math.max(0, Math.min(100, (now-p.start)/(p.end-p.start)*100));
+
+// A gap in the schedule is not an airing programme. If source entries
+// overlap, use the most recently started programme as the current one.
+export function nowAndNext(items: Programme[], now: number) {
+  const ordered = [...items].sort((a,b) => a.start-b.start);
+  const current = ordered.filter(p => isCurrent(p,now)).at(-1);
+  const next = ordered.find(p => p.start > now && (!current || p.start >= current.end));
+  return {current,next};
+}
