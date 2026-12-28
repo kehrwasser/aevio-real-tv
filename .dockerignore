@@ -1,0 +1,12 @@
+.git
+.github
+**/node_modules
+**/dist
+**/coverage
+**/.aevio
+**/.env
+**/.env.*
+**/*.log
+**/*.sqlite
+**/*.sqlite-*
+.DS_Store

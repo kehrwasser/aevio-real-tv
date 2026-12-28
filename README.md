@@ -2,16 +2,78 @@
 
 TV-first React / TypeScript / SCSS prototype with a fullscreen HLS live player, a channel browser, muted picture-in-picture preview and a modular short-video feed.
 
-## Start
+## Start with Docker Compose
 
-Requires Node.js 22.13+ (built-in SQLite).
+Requires Docker Engine/Desktop and Docker Compose v2.
+
+```bash
+docker compose up -d --build --wait
+```
+
+Open **http://localhost:8080** (or the Docker host's LAN IP on a TV). Only the frontend port is published. Video playback stays direct from the broadcaster to the device.
+
+```bash
+docker compose ps
+docker compose logs -f
+docker compose down
+```
+
+`down` preserves the SQLite volume; `down --volumes` deletes it. Copy `.env.example` to `.env` for custom host binding, port and log level.
+
+## Architecture
+
+```text
+TV/browser
+  │ HTTP (port 8080)
+  ▼
+frontend (Caddy, static React/Vite build)
+  │ /api/* and /readyz
+  ▼
+backend (Fastify, Node.js 24, port 3000 – Compose network only)
+  ├─ Discovery → clustering → matching → ranking
+  ├─ Thumbnail service (bounded RAM cache)
+  ├─ SQLite (/data/clips.sqlite) → aevio-data named volume
+  └─ Public broadcaster/news endpoints (outbound HTTPS)
+```
+
+`frontend/` and `backend/` are separate npm workspaces; both Dockerfiles use the repository root as the build context and the shared lockfile, but install only their own dependencies. Backend runtime images contain no Vite or React. Both services run non-root, with read-only root filesystems, dropped Linux capabilities and no privilege escalation. The writable SQLite volume belongs to the backend user (UID 1000). The default network is project-scoped, but permits outbound requests; the backend has no host-published port.
+
+- `GET /healthz`: process liveness (Caddy or Fastify).
+- `GET /readyz`: checks backend database access and startup state; forwarded by Caddy. Availability of external sources is **not** a readiness dependency, so offline sources cannot restart a healthy service.
+- Fastify emits JSON request/refresh/error logs. Caddy emits JSON access and runtime logs. Docker rotates logs via its local logging driver.
+- On SIGTERM, Fastify stops polling, drains requests, waits for in-flight refresh work and closes SQLite.
+
+The default endpoint is HTTP for LAN use, not a public TLS endpoint. Deploy behind a TLS-terminating reverse proxy (or configure Caddy for a real domain), restrict network access where appropriate, and verify source usage rights before public distribution.
+
+## Development without Docker
+
+Requires Node.js 22.13+ (Node 24 recommended).
 
 ```bash
 npm ci
 npm run dev
 ```
 
-Open the URL printed by Vite. For a built preview: `npm run build && npm run preview`. Both modes expose the same-origin `GET /api/clips` endpoint; serving only the static `dist` directory will not provide clips.
+The root command launches Fastify on localhost:3000 and the Vite frontend dev server on localhost:5173. Vite **only proxies** API requests; it no longer runs backend modules. The existing local SQLite cache remains at `.aevio/clips.sqlite`. To run individually:
+
+```bash
+npm run dev --workspace @aevio/backend
+npm run dev --workspace @aevio/frontend
+```
+
+For the built local preview: `npm run build && npm run preview`. Set `DATABASE_PATH`, `HOST`, `PORT`, `LOG_LEVEL` on the backend, and `AEVIO_API_ORIGIN` on Vite as needed.
+
+## Versioned images and CI
+
+GitHub Actions runs unit/API tests, the production build, a Chromium navigation test and a Docker Compose smoke test (including persistence across backend replacement) before publishing both containers for linux/amd64 and linux/arm64.
+
+Images: `ghcr.io/kehrwasser/aevio-real-tv-frontend` and `ghcr.io/kehrwasser/aevio-real-tv-backend`. Pushes to main publish `latest` and `sha-<full commit SHA>`; semver tags such as `v1.0.0` publish `1.0.0` and `1.0` as well. Choose the **same immutable SHA tag** for both applications when deploying a specific revision:
+
+```bash
+AEVIO_VERSION=sha-<full-commit-sha> docker compose up -d --no-build --pull always --wait
+```
+
+Replace the placeholder with a published SHA tag, or use `AEVIO_VERSION=latest` for the moving main tag. If GHCR packages are private, authenticate using `docker login ghcr.io` with appropriate package-read permissions. Publication requires the repository's Actions/package permissions. To smoke-test a local running stack: `bash scripts/compose-smoke.sh` (it recreates the backend and writes/removes a test row).
 
 ## Remote navigation
 
@@ -32,14 +94,14 @@ MediathekViewWeb + Tagesschau API -> clip providers -> matching + ranking
                                           GET /api/clips -> TV grid
 ```
 
-- `server/clips/providers/news.mjs`: RSS adapters, normalized news article metadata. Google News is an external relevance input, not a reconstruction of Google's internal algorithm. Further RSS feeds can be registered through `NEWS_FEEDS`.
-- `server/clips/providers/mediathek.mjs`: latest short entries across indexed broadcasters, using [MediathekViewWeb](https://mediathekviewweb.de/) POST /api/query ([API reference](https://gist.github.com/bagbag/a2888478d27de0e989cf777f81fb33de)).
-- `server/clips/providers/tagesschau.mjs`: embedded videos from the [Tagesschau homepage API](https://www.tagesschau.de/api2u/homepage), including thumbnails when supplied.
+- `backend/src/clips/providers/news.mjs`: RSS adapters, normalized news article metadata. Google News is an external relevance input, not a reconstruction of Google's internal algorithm. Further RSS feeds can be registered through `NEWS_FEEDS`.
+- `backend/src/clips/providers/mediathek.mjs`: latest short entries across indexed broadcasters, using [MediathekViewWeb](https://mediathekviewweb.de/) POST /api/query ([API reference](https://gist.github.com/bagbag/a2888478d27de0e989cf777f81fb33de)).
+- `backend/src/clips/providers/tagesschau.mjs`: embedded videos from the [Tagesschau homepage API](https://www.tagesschau.de/api2u/homepage), including thumbnails when supplied.
 - `events.mjs`: token-based headline clustering across distinct publishers (approximate publisher identity), weighted by recency and source count.
 - `ranking.mjs`: lexical matching of clip titles/descriptions with clustered events, relevance and freshness scoring, one clip per event before secondary clips; maximum two per detected event. Unmatched clips are shown afterwards and not incorrectly labelled as news.
-- `service.mjs`: refresh on server startup and every five minutes; concurrent requests share a refresh. Providers have timeouts and fail independently. Only clips of 10–600 seconds from the last 48 hours qualify. The latest successful metadata from each provider are kept in local SQLite (`.aevio/clips.sqlite`, ignored by Git) as a bounded fallback when a source fails.
+- `service.mjs`: refresh on server startup and every five minutes; concurrent requests share a refresh. Providers have timeouts and fail independently. Only clips of 10–600 seconds from the last 48 hours qualify. The latest successful metadata from each provider are kept in SQLite (`/data/clips.sqlite` in Docker, `.aevio/clips.sqlite` for root local development, ignored by Git) as a bounded fallback when a source fails.
 - `thumbnails.mjs`: on-demand same-origin thumbnail endpoint by clip ID. Resolves existing artwork or original broadcaster-page video/OG metadata; caches image bytes (bounded, with expiry). Uses a fixed broadcaster host allowlist and validated redirects, never arbitrary user-supplied URLs.
-- `src/clips/`: independent clip data hook, grid, navigation and types. Existing live player supports MP4 as well as native/HLS.js HLS.
+- `frontend/src/clips/`: independent clip data hook, grid, navigation and types. Existing live player supports MP4 as well as native/HLS.js HLS.
 
 The endpoint returns `{ updatedAt, clips, providers }`. Each provider reports `ok`, `stale`, or `unavailable`. The client refreshes while the clips menu is open. The timestamp is the refresh attempt time, not a claim that every source is current.
 
@@ -60,4 +122,4 @@ Set `CHROMIUM_PATH` to use an existing compatible Chromium/Chrome. No real video
 - No video files are stored, proxied or retransmitted. Playback links point directly to the broadcasters. Thumbnail image bytes are fetched on demand from broadcaster sites and cached in memory. Verify their usage rights and conditions before public/commercial deployment, especially RSS/metadata and thumbnail usage ([Tagesschau RSS terms](https://www.tagesschau.de/infoservices/rssfeeds)).
 - The latest 250 MediathekView entries are sampled, not an exhaustive crawler. Its response does not reliably supply thumbnails, so Aevio resolves original artwork via broadcaster metadata. If the original image is unavailable, an MP4 tile tries a paused frame from the actual clip; if that also fails, it displays a labelled fallback tile. Stream expiry, geoblocking, CORS and browser sound-autoplay restrictions remain possible. There is no DRM bypass.
 - Matching is intentionally heuristic, not semantic embeddings; same-event variants and publisher aliases can still evade deduplication. No personalized recommendations, persistent watch history or episode sequencing yet.
-- Vite preview is for local evaluation, not a hardened public production server.
+- Vite preview is for local evaluation. Production uses the separate Caddy and Fastify containers. SQLite is intentionally single-backend-instance storage; do not scale multiple writer replicas against the same volume without redesign.

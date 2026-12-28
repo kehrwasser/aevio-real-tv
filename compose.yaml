@@ -1,0 +1,67 @@
+name: aevio
+
+x-hardening: &hardening
+  restart: unless-stopped
+  init: true
+  read_only: true
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  logging:
+    driver: local
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  frontend:
+    <<: *hardening
+    image: ghcr.io/kehrwasser/aevio-real-tv-frontend:${AEVIO_VERSION:-local}
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    ports:
+      - "${AEVIO_BIND_ADDRESS:-0.0.0.0}:${AEVIO_HTTP_PORT:-8080}:8080"
+    environment:
+      BACKEND_UPSTREAM: backend:3000
+    depends_on:
+      backend:
+        condition: service_healthy
+    tmpfs:
+      - /tmp:mode=1777
+      - /config:mode=1777
+      - /data:mode=1777
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/readyz"]
+      interval: 15s
+      timeout: 3s
+      start_period: 5s
+      retries: 3
+
+  backend:
+    <<: *hardening
+    image: ghcr.io/kehrwasser/aevio-real-tv-backend:${AEVIO_VERSION:-local}
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      HOST: 0.0.0.0
+      DATABASE_PATH: /data/clips.sqlite
+      LOG_LEVEL: ${AEVIO_LOG_LEVEL:-info}
+    volumes:
+      - aevio-data:/data
+    tmpfs:
+      - /tmp:mode=1777
+    healthcheck:
+      test: ["CMD", "node", "/app/backend/healthcheck.mjs"]
+      interval: 15s
+      timeout: 3s
+      start_period: 5s
+      retries: 3
+    stop_grace_period: 60s
+
+volumes:
+  aevio-data:

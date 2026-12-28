@@ -38,22 +38,16 @@ export function createClipsService({
     })().finally(() => { pending = undefined; });
     return pending;
   }
-  return { refresh };
+  return { refresh, idle: () => pending ?? Promise.resolve(), status: () => snapshot };
 }
-export function startRefresh(service, interval = REFRESH_MS) {
-  const update = () => { void service.refresh().catch(() => {}); };
+export function startRefresh(service, interval = REFRESH_MS, logger) {
+  const update = () => {
+    void service.refresh().then(feed => logger?.info({
+      clips: feed.clips.length, providers: feed.providers, updatedAt: feed.updatedAt
+    }, 'Clip feed refreshed')).catch(err => logger?.error({err}, 'Clip feed refresh failed'));
+  };
   update();
   const timer = setInterval(update, interval);
   timer.unref();
   return () => clearInterval(timer);
-}
-export function clipsMiddleware(service = createClipsService()) {
-  return async (req,res,next) => {
-    if (req.url?.split('?')[0] !== '/api/clips') return next();
-    res.setHeader('Content-Type','application/json; charset=utf-8');
-    res.setHeader('Cache-Control','no-store');
-    if (req.method !== 'GET') { res.statusCode = 405; res.setHeader('Allow','GET'); return res.end('{}'); }
-    try { res.end(JSON.stringify(await service.refresh())); }
-    catch { res.statusCode = 503; res.end(JSON.stringify({ error: 'Clips unavailable' })); }
-  };
 }

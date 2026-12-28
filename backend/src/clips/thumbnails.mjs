@@ -203,23 +203,3 @@ export function createThumbnailService({fetcher=fetch,clock=Date.now,maxEntries=
   }
   return {get};
 }
-
-export function thumbnailMiddleware(service, thumbnails=createThumbnailService()) {
-  return async (req,res,next)=>{
-    const path=req.url?.split('?')[0] ?? '';
-    const match=path.match(/^\/api\/clips\/thumbnail\/([a-f0-9]{24})$/);
-    if(!match) return next();
-    if(req.method!=='GET') {res.statusCode=405;res.setHeader('Allow','GET');return res.end();}
-    try {
-      const feed=await service.refresh();
-      const clip=feed.clips.find(clip=>clip.id===match[1]);
-      const image=clip && await thumbnails.get(clip);
-      if(!image) {res.statusCode=404;res.setHeader('Cache-Control','no-store');return res.end();}
-      res.setHeader('Content-Type',image.type);
-      res.setHeader('Content-Length',image.bytes.length);
-      res.setHeader('Cache-Control','private, max-age=3600');
-      res.setHeader('X-Content-Type-Options','nosniff');
-      res.end(image.bytes);
-    } catch {res.statusCode=503;res.setHeader('Cache-Control','no-store');res.end();}
-  };
-}

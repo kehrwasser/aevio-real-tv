@@ -1,15 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseRss, rssProvider } from '../server/clips/providers/news.mjs';
-import { parseMediathek, mediathekProvider } from '../server/clips/providers/mediathek.mjs';
-import { parseTagesschau } from '../server/clips/providers/tagesschau.mjs';
-import { normalizeClip, HOUR } from '../server/clips/model.mjs';
-import { clusterEvents, tokens } from '../server/clips/events.mjs';
-import { matchClip, rankClips } from '../server/clips/ranking.mjs';
-import { createClipsService, clipsMiddleware } from '../server/clips/service.mjs';
-import { createSqliteCache } from '../server/clips/cache.mjs';
-import { moveClip } from '../src/clips/navigation.ts';
-import { createServer } from 'node:http';
+import { parseRss, rssProvider } from '../src/clips/providers/news.mjs';
+import { parseMediathek, mediathekProvider } from '../src/clips/providers/mediathek.mjs';
+import { parseTagesschau } from '../src/clips/providers/tagesschau.mjs';
+import { normalizeClip, HOUR } from '../src/clips/model.mjs';
+import { clusterEvents, tokens } from '../src/clips/events.mjs';
+import { matchClip, rankClips } from '../src/clips/ranking.mjs';
+import { createClipsService } from '../src/clips/service.mjs';
+import { createSqliteCache } from '../src/clips/cache.mjs';
+import { buildApp } from '../src/app.mjs';
 
 const now = Date.parse('2026-12-28T12:00:00Z');
 const iso = new Date(now - HOUR).toISOString();
@@ -82,20 +81,12 @@ test('SQLite cache upserts provider data', () => {
   const cache=createSqliteCache(':memory:');
   assert.equal(cache.get('A'),undefined); cache.set('A',[1]); cache.set('A',[2]); assert.deepEqual(cache.get('A'),[2]); cache.close();
 });
-test('Grid navigation exits first row upwards, respects row boundaries and incomplete final row', () => {
-  assert.equal(moveClip(1,'ArrowUp',8),-1); assert.equal(moveClip(3,'ArrowLeft',8),3);
-  assert.equal(moveClip(2,'ArrowRight',8),2); assert.equal(moveClip(5,'ArrowDown',8),7);
-  assert.equal(moveClip(7,'ArrowDown',8),7); assert.equal(moveClip(0,'ArrowDown',0),-1);
-});
-test('Same-origin HTTP endpoint responds and rejects non-GET', async () => {
+test('Fastify clips endpoint responds and rejects non-GET', async () => {
   const service=createClipsService({newsProviders:[],clipProviders:[],clock:()=>now});
-  const middleware=clipsMiddleware(service);
-  const server=createServer((req,res)=>middleware(req,res,()=>{res.statusCode=404;res.end();}));
-  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const app=buildApp({service,databasePath:':memory:',logger:false,refresh:false});
   try {
-    const url='http://127.0.0.1:'+server.address().port;
-    const result=await fetch(url+'/api/clips'); assert.equal(result.status,200); assert.deepEqual((await result.json()).clips,[]);
-    assert.equal((await fetch(url+'/api/clips',{method:'POST'})).status,405);
-    assert.equal((await fetch(url+'/other')).status,404);
-  } finally { await new Promise(resolve=>server.close(resolve)); }
+    const result=await app.inject('/api/clips'); assert.equal(result.statusCode,200); assert.deepEqual(result.json().clips,[]);
+    assert.equal((await app.inject({method:'POST',url:'/api/clips'})).statusCode,405);
+    assert.equal((await app.inject('/other')).statusCode,404);
+  } finally {await app.close();}
 });

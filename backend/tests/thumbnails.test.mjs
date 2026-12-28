@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createServer } from 'node:http';
-import { allowedUrl, extractPageImages, createThumbnailService, thumbnailMiddleware } from '../server/clips/thumbnails.mjs';
+import {buildApp} from '../src/app.mjs';
+import { allowedUrl, extractPageImages, createThumbnailService } from '../src/clips/thumbnails.mjs';
 
 const id='a'.repeat(24);
 const clip={id,title:'Hochwasser Hamburg Schulen',pageUrl:'https://www.zdfheute.de/video/test.html',thumbnail:''};
@@ -58,14 +58,12 @@ test('ARD image proxy is resolved to the broadcaster image service at 640px',asy
 });
 test('Thumbnail endpoint accepts only feed clip ids and returns image bytes',async()=>{
   let calls=0;
-  const handler=thumbnailMiddleware({refresh:async()=>({clips:[clip]})},{get:async()=>{calls++;return {bytes:Buffer.from([1,2]),type:'image/png'};}});
-  const server=createServer((req,res)=>handler(req,res,()=>{res.statusCode=404;res.end();}));
-  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const app=buildApp({service:{refresh:async()=>({clips:[clip]})},thumbnails:{get:async()=>{calls++;return {bytes:Buffer.from([1,2]),type:'image/png'};}},databasePath:':memory:',logger:false,refresh:false});
   try {
-    const url='http://127.0.0.1:'+server.address().port+'/api/clips/thumbnail/';
-    const result=await fetch(url+id);assert.equal(result.status,200);assert.equal(result.headers.get('content-type'),'image/png');
-    assert.equal((await result.arrayBuffer()).byteLength,2);
-    assert.equal((await fetch(url+'b'.repeat(24))).status,404);
-    assert.equal((await fetch(url+id,{method:'POST'})).status,405);assert.equal(calls,1);
-  } finally {await new Promise(resolve=>server.close(resolve));}
+    const url='/api/clips/thumbnail/';
+    const result=await app.inject(url+id);assert.equal(result.statusCode,200);assert.equal(result.headers['content-type'],'image/png');
+    assert.equal(result.rawPayload.length,2);
+    assert.equal((await app.inject(url+'b'.repeat(24))).statusCode,404);
+    assert.equal((await app.inject({method:'POST',url:url+id})).statusCode,405);assert.equal(calls,1);
+  } finally {await app.close();}
 });
