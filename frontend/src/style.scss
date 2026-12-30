@@ -146,3 +146,23 @@ footer span { margin-right: 15px; }
 .youtube-info { flex:none; padding:8px 4%; font-size:14px; color:#d4deed; }
 .youtube-info a { color:#a7c7f7; }
 .youtube-card .clip-image img { object-fit:contain; }
+
+// Cast controls stay available with either menu open or closed.
+footer { right:4%; }
+.cast-controls { margin-left:auto; display:flex; align-items:center; gap:8px; min-width:0; }
+.cast-controls .cast-status { margin:0; max-width:220px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.cast-button { display:flex; gap:6px; align-items:center; white-space:nowrap; flex-shrink:0; }
+.cast-button svg { width:21px; height:21px; }
+.cast-button span { margin:0; }
+.cast-button.casting { color:#9dc5ff; border-color:#9dc5ff; background:#25374f; }
+.cast-button:disabled { opacity:.4; cursor:default; }
+.airplay-transport { position:fixed; bottom:0; right:0; width:1px; height:1px; opacity:0; pointer-events:none; }
+@media (max-width:950px) {
+  .cast-button span { display:none; }
+  .cast-controls .cast-status { position:absolute; bottom:100%; right:0; max-width:85vw; padding:5px 8px; border-radius:4px; background:#10141c; }
+}
+@media (max-width:750px) {
+  .cast-controls { gap:3px; }
+  footer > span { display:none; }
+  .cast-button { padding:5px 8px; }
+}

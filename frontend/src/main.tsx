@@ -8,6 +8,9 @@ import { useClips } from './clips/useClips';
 import type { Clip } from './clips/types';
 import { playAutomatically } from './player/autoplay';
 import { YouTubePlayer } from './player/YouTubePlayer';
+import { useCasting } from './player/cast/useCasting';
+import { CastControls } from './player/cast/CastControls';
+import type { CastMedia } from './player/cast/types';
 
 import { channels, wrapChannel } from './player/channels';
 
@@ -15,34 +18,39 @@ import { useEpg } from './epg/useEpg';
 import { nowAndNext } from './epg/model';
 import { ProgrammeGuide } from './epg/ProgrammeGuide';
 
-function Player({ url, format = 'hls', preview = false, onEnded, retrySignal = 0 }: {
-  url: string; format?: 'hls' | 'mp4'; preview?: boolean; onEnded?: () => void; retrySignal?: number;
+function Player({ url, format = 'hls', preview = false, forcedMute = false, onEnded, retrySignal = 0 }: {
+  url: string; format?: 'hls' | 'mp4'; preview?: boolean; forcedMute?: boolean; onEnded?: () => void; retrySignal?: number;
 }) {
   const ref = useRef<HTMLVideoElement>(null);
   const [error, setError] = useState('');
-  const [muted, setMuted] = useState(preview);
+  const [muted, setMuted] = useState(preview || forcedMute);
+  const mustMute = useRef(preview || forcedMute);
+  mustMute.current = preview || forcedMute;
+  const wasForced = useRef(false);
   const retry = useRef<() => void>(() => {});
 
   useEffect(() => {
     const video = ref.current!;
+    video.setAttribute('x-webkit-airplay', 'deny');
     let hls: Hls | undefined;
     let disposed = false;
     let attempt = 0;
     setError('');
-    video.muted = preview;
-    setMuted(preview);
+    video.muted = mustMute.current;
+    setMuted(video.muted);
 
     // Try sound first (e.g. managed TV browsers); if prohibited, start muted
     // without demanding a click. A remote-control gesture enables sound.
     const play = async (enableSound = false) => {
       const current = ++attempt;
-      if (enableSound && !preview) video.muted = false;
+      if (mustMute.current) video.muted = true;
+      else if (enableSound && !preview) video.muted = false;
       const result = await playAutomatically(video, () => !disposed && current === attempt);
       if (result === 'playing') { setMuted(video.muted); setError(''); }
       else if (result === 'failed') { setMuted(video.muted); setError('Wiedergabe momentan nicht verfügbar.'); }
     };
     const begin = () => { void play(); };
-    const unlock = () => { if (!preview && video.muted) void play(true); };
+    const unlock = () => { if (!preview && !mustMute.current && video.muted) void play(true); };
     const fail = () => { if (!disposed) setError('Stream momentan nicht verfügbar.'); };
     retry.current = () => { void play(true); };
     video.addEventListener('error', fail);
@@ -83,19 +91,28 @@ function Player({ url, format = 'hls', preview = false, onEnded, retrySignal = 0
     if (retrySignal && !preview) retry.current();
   }, [retrySignal, preview]);
 
+  useEffect(() => {
+    if (forcedMute) {
+      if (ref.current) ref.current.muted = true;
+      setMuted(true);
+    } else if (wasForced.current && !preview) retry.current();
+    wasForced.current = forcedMute;
+  }, [forcedMute, preview]);
+
   return (
     <div className={'player ' + (preview ? 'preview' : 'main')}>
       <video
         ref={ref}
         autoPlay
         playsInline
-        muted={muted}
+        muted={muted || forcedMute}
+        disableRemotePlayback
         onEnded={onEnded}
         onClick={() => {
           if (!preview) retry.current();
         }}
       />
-      {!preview && muted && !error && <button className="sound-hint" onClick={() => retry.current()}>Ton einschalten</button>}
+      {!preview && !forcedMute && muted && !error && <button className="sound-hint" onClick={() => retry.current()}>Ton einschalten</button>}
       {error && (
         <button className="error" onClick={() => retry.current()}>
           {error}
@@ -118,6 +135,12 @@ function App() {
   const [playingClip, setPlayingClip] = useState<Clip | null>(null);
   const [retrySignal, setRetrySignal] = useState(0);
   const [playSequence, setPlaySequence] = useState(0);
+  const casting = useCasting();
+  const remote = casting.connection?.media;
+  const navigationChannel = remote?.channelIndex ?? active;
+  const channelMedia = (index:number):CastMedia => ({url:channels[index].url,title:channels[index].name,format:'hls',live:true,channelIndex:index});
+  const clipMedia = (clip:Clip):CastMedia|null => clip.format === 'youtube' ? null : ({url:clip.url,title:clip.title,format:clip.format,live:false});
+  const localMedia = playingClip ? clipMedia(playingClip) : channelMedia(active);
   const { feed, loading, error } = useClips(open && mode === 'clips');
   const epg = useEpg(open && mode === 'live');
   const schedule = epg.feed?.channels[channels[selected].name];
@@ -126,7 +149,7 @@ function App() {
   const identityIndex = clips.findIndex(c => c.id === focusedClipId);
   const currentIndex = identityIndex >= 0 ? identityIndex : Math.max(0, Math.min(clipIndex, clips.length - 1));
   const move = (delta: number) => {
-    setSelected(wrapChannel((open ? selected : active) + delta));
+    setSelected(wrapChannel((open ? selected : navigationChannel) + delta));
     setDescriptionExpanded(false);
     setOpen(true);
   };
@@ -135,12 +158,22 @@ function App() {
     setTabFocus(false);
     setDescriptionExpanded(false);
   };
-  const commit = () => {
-    setActive(selected);
+  const commit = (index = selected) => {
+    if (casting.connection) {
+      void casting.tune(channelMedia(index)).then(ok=>{if(ok) closeMenu();});
+      return;
+    }
+    setActive(index);
     setPlayingClip(null);
     closeMenu();
   };
   const playClip = (clip: Clip) => {
+    if (casting.connection) {
+      void casting.tune(clipMedia(clip)).then(ok=>{
+        if(ok){setClipIndex(Math.max(0,clips.findIndex(item=>item.id===clip.id)));setFocusedClipId(clip.id);closeMenu();}
+      });
+      return;
+    }
     setPlayingClip(clip);
     setPlaySequence(value => value + 1);
     setClipIndex(Math.max(0, clips.findIndex(item => item.id === clip.id)));
@@ -149,7 +182,7 @@ function App() {
     setRetrySignal(value => value + 1);
   };
   const openMenu = () => {
-    setSelected(active);
+    setSelected(navigationChannel);
     setDescriptionExpanded(false);
     setOpen(true);
     setTabFocus(false);
@@ -157,7 +190,7 @@ function App() {
   const chooseMode = (next: 'live' | 'clips') => {
     setMode(next);
     setDescriptionExpanded(false);
-    if (!open) { setSelected(active); setDescriptionExpanded(false); }
+    if (!open) { setSelected(navigationChannel); setDescriptionExpanded(false); }
     setOpen(true);
     setTabFocus(false);
   };
@@ -207,6 +240,7 @@ function App() {
   }
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
+      if (event.key === 'Enter' && event.target instanceof Element && event.target.closest('.cast-button')) return;
       if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter', 'Escape', 'Backspace', 'GoBack', 'BrowserBack', 'Tab', '1', '2', 'Info', 'i', 'I'].includes(event.key)) return;
       event.preventDefault();
       if (['Enter', '1', '2', 'Info', 'i', 'I'].includes(event.key) && event.repeat) return;
@@ -233,8 +267,8 @@ function App() {
   const clipEnded = () => { setOpen(true); setMode('clips'); setTabFocus(false); };
   return (
     <main>
-      {youtube && playingClip ? <YouTubePlayer key={'youtube-'+playSequence} videoId={playingClip.videoId ?? ''} title={playingClip.title} menuOpen={open} onEnded={clipEnded} /> : <Player key={playingClip ? 'clip-' + playSequence : 'live'} url={playingClip?.url ?? channels[active].url} format={playingClip?.format === 'mp4' ? 'mp4' : 'hls'} retrySignal={retrySignal}
-        onEnded={playingClip ? clipEnded : undefined} />}
+      {youtube && playingClip ? <YouTubePlayer key={'youtube-'+playSequence} videoId={playingClip.videoId ?? ''} title={playingClip.title} menuOpen={open} onEnded={clipEnded} /> : <Player key={playingClip ? 'clip-' + playSequence : 'live'} url={playingClip?.url ?? channels[active].url} format={playingClip?.format === 'mp4' ? 'mp4' : 'hls'} retrySignal={retrySignal} forcedMute={!!remote}
+        onEnded={playingClip && !casting.connection ? clipEnded : undefined} />}
       {!youtube && <div className="station">{playingClip ? playingClip.source + ' · ' + playingClip.title : 'LIVE · ' + channels[active].name}</div>}
       {open && <>
         <div className="overlay-backdrop" onClick={closeMenu} aria-hidden="true"/>
@@ -256,18 +290,18 @@ function App() {
                 data-channel-selected={selected === index}
                 className={selected === index && !tabFocus ? 'selected' : ''}
                 onClick={() => { setSelected(index); setDescriptionExpanded(false); }}
-                onDoubleClick={() => { setActive(index); setPlayingClip(null); closeMenu(); }}
+                onDoubleClick={() => commit(index)}
               >
                 {String(index + 1).padStart(2, '0')}
                 <strong>{channel.name}</strong>
-                {active === index && !playingClip && <span>LIVE</span>}
+                {(remote ? remote.channelIndex === index : active === index && !playingClip) && <span>{remote ? 'TV' : 'LIVE'}</span>}
               </button>
             ))}
             </div>
           </nav>
           <ProgrammeGuide channel={channels[selected].name} current={programme} next={nextProgramme} now={epg.now}
             cached={schedule?.status === 'stale' || epg.error} loading={Boolean((epg.loading && !epg.feed) || epg.feed?.refreshing)}
-            expanded={descriptionExpanded && !!programme?.description} onExpandedChange={setDescriptionExpanded} onTune={commit}/>
+            expanded={descriptionExpanded && !!programme?.description} onExpandedChange={setDescriptionExpanded} onTune={()=>commit()}/>
           <aside>
             <Player url={channels[selected].url} preview />
             <small>LIVE-VORSCHAU · STUMM</small>
@@ -283,6 +317,7 @@ function App() {
         <button onClick={() => handleKey('Enter')}>OK</button>
         <button onClick={() => handleKey('Escape')}>Esc</button>
         {open && <span>{tabFocus ? '← → Modus · ↓ Auswahl' : mode === 'live' ? '← Modus · I Beschreibung' : '↑ über der ersten Reihe: Modus'}</span>}
+        <CastControls casting={casting} media={localMedia} />
       </footer>
     </main>
   );

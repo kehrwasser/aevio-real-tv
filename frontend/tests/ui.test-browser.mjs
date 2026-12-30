@@ -11,6 +11,38 @@ try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
   // Deterministic fixtures; no network or real media playback required.
   await page.route('https://**/*', route => route.abort());
+  // The Cast Web Sender and Safari route APIs are simulated, while local
+  // playback and remote-control navigation use the real application.
+  await page.route('https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?*',route=>route.fulfill({contentType:'application/javascript',body:`
+    window.castLoads=[];
+    const listeners=new Set();
+    const session={async loadMedia(request){window.castLoads.push(request.media.url);},endSession(){for(const f of listeners)f({sessionState:'SESSION_ENDED'});}};
+    const context={setOptions(){},async requestSession(){},getCurrentSession(){return session;},
+      addEventListener(event,fn){listeners.add(fn);},removeEventListener(event,fn){listeners.delete(fn);}};
+    window.cast={framework:{CastContext:{getInstance:()=>context},CastContextEventType:{SESSION_STATE_CHANGED:'session'}}};
+    window.chrome.cast={AutoJoinPolicy:{PAGE_SCOPED:'page'},media:{
+      DEFAULT_MEDIA_RECEIVER_APP_ID:'default',MediaInfo:class{constructor(url){this.url=url;}},
+      LoadRequest:class{constructor(media){this.media=media;}},GenericMediaMetadata:class{},
+      StreamType:{LIVE:'LIVE',BUFFERED:'BUFFERED'}
+    }};
+    window.__onGCastApiAvailable(true);
+  `}));
+  await page.addInitScript(()=>{
+    const proto=HTMLMediaElement.prototype;
+    const source=Object.getOwnPropertyDescriptor(proto,'src');
+    Object.defineProperty(proto,'src',{...source,get(){
+      return this.classList.contains('airplay-transport')?this.dataset.testSrc:source.get.call(this);
+    },set(value){
+      if(this.classList.contains('airplay-transport'))this.dataset.testSrc=value;
+      else source.set.call(this,value);
+    }});
+    const play=proto.play;
+    proto.play=function(){return this.classList.contains('airplay-transport')?Promise.resolve():play.call(this);};
+    HTMLVideoElement.prototype.webkitShowPlaybackTargetPicker=function(){
+      this.testWireless=true;this.dispatchEvent(new Event('webkitcurrentplaybacktargetiswirelesschanged'));
+    };
+    Object.defineProperty(HTMLVideoElement.prototype,'webkitCurrentPlaybackTargetIsWireless',{get(){return !!this.testWireless;}});
+  });
   // Mock only the public IFrame API contract; the external iframe itself is never contacted.
   await page.route('https://www.youtube.com/iframe_api',route=>route.fulfill({contentType:'application/javascript',body:`
     window.YT = {Player: class {
@@ -173,5 +205,39 @@ try {
   assert.equal(await page.locator('.overlay').evaluate(el=>el.getBoundingClientRect().height),mobileHeight);
   await page.getByRole('button',{name:'Overlay schließen'}).click();
   assert.equal(await page.locator('.overlay').count(),0);
+  await page.setViewportSize({width:1280,height:720});
+  const castButton=page.getByRole('button',{name:'Chromecast',exact:true});
+  const airplayButton=page.getByRole('button',{name:'Apple TV',exact:true});
+  const status=page.locator('.cast-status');
+  const local=page.locator('.main video');
+  await local.evaluate(el=>el.dataset.keepLocal='yes');
+  await castButton.click();
+  await status.filter({hasText:'TV · ZDF'}).waitFor();
+  await page.waitForFunction(()=>document.querySelector('.main video').muted);
+  await key('1');await key('ArrowDown');
+  assert.match(await page.locator('aside h2').innerText(),/ARTE/);
+  assert.equal(await page.evaluate(()=>window.castLoads.length),1);
+  await key('Enter');
+  await status.filter({hasText:'TV · ARTE'}).waitFor();
+  assert.match(await page.locator('.station').innerText(),/ZDF/);
+  assert.equal(await local.getAttribute('data-keep-local'),'yes');
+  assert.equal(await local.evaluate(el=>el.muted),true);
+  assert.match(await page.evaluate(()=>window.castLoads.at(-1)),/artelive_de/);
+  await key('1');assert.match(await page.locator('nav .selected').innerText(),/ARTE/);
+  await key('Escape');await castButton.click();
+  await status.waitFor({state:'hidden'});
+  assert.equal(await castButton.getAttribute('aria-pressed'),'false');
+  assert.equal(await local.getAttribute('data-keep-local'),'yes');
+  await airplayButton.click();
+  await status.filter({hasText:'TV · ZDF'}).waitFor();
+  await key('1');await key('ArrowUp');await key('Enter');
+  await status.filter({hasText:'TV · Das Erste'}).waitFor();
+  assert.match(await page.locator('.airplay-transport').getAttribute('data-test-src'),/daserste-live/);
+  assert.match(await page.locator('.station').innerText(),/ZDF/);
+  assert.equal(await local.getAttribute('data-keep-local'),'yes');
+  await airplayButton.click();
+  await page.locator('.airplay-transport').waitFor({state:'detached'});
+  assert.equal(await airplayButton.getAttribute('aria-pressed'),'false');
+  console.log('PASS: independent Cast/AirPlay routing, preview, mute and disconnect');
   console.log('PASS: corrected arrows, mode shortcuts from closed/open overlay, thumbnail loading, preview, clip selection, return to live TV');
 } finally { await browser?.close(); await server.close(); }

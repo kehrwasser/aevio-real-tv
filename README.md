@@ -104,6 +104,14 @@ On 28 December 2026 a real FreeEPG Germany feed (53 MiB of XML) was downloaded a
 - On-screen controls and tiles also support a mouse.
 - Playback starts automatically. If the browser restricts sound autoplay, playback starts muted and the next remote or pointer input enables sound. For a managed Chromium kiosk whose operator wants sound from startup, configure the launcher with `--autoplay-policy=no-user-gesture-required`. A normal webpage cannot override browser autoplay settings.
 
+## Chromecast / Apple TV
+
+- Use the Chromecast or Apple TV (AirPlay) button on the right of the bottom toolbar to choose a device. Once connected, the current media plays on the TV while the local picture continues silently.
+- Browse channels and previews as usual. Confirming a channel or supported clip changes only the TV stream. The toolbar identifies the TV content; the local station label remains unchanged. Press the active cast button again to disconnect and restore local audio (subject to browser autoplay policy).
+- Chromecast uses the Google Cast Web Sender SDK and Default Media Receiver. It requires a compatible browser (e.g. desktop Chrome) and a secure origin, including localhost. AirPlay uses Safari's native picker on a separate native video element. A compatible device on the local network is required. No backend changes or video proxy are needed.
+- Direct HLS/MP4 media only; official YouTube embeds are not routed by these adapters. The local and remote streams are independent, not frame-synchronized, and consume additional bandwidth. Stream access, codec/CORS restrictions and native AirPlay route persistence depend on the receiver, browser and broadcaster.
+- Automated tests simulate receiver APIs. Physical Chromecast and Apple TV devices have not been tested.
+
 ## Clips service
 
 ```text
